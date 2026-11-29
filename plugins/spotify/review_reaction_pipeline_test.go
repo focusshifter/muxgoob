@@ -69,6 +69,15 @@ func reactionOptions() spotifyReviewEnsembleOptions {
 
 func TestReactionPipelineSharesTasteNotEssayAndPreservesWholeReply(t *testing.T) {
 	deps, audit := ensembleTestDeps(t)
+	baseResearch := deps.research
+	deps.research = func(ctx context.Context, typ, artist, title, year string, album *SpotifyAlbum) spotifyResearch {
+		r := baseResearch(ctx, typ, artist, title, year, album)
+		r.Sources[0].Subject = title
+		r.Sources[0].Scope = "album"
+		r.Sources[0].Observation = "MUSIC_PALETTE_SENTINEL"
+		r.Sources[0].EvidenceQuote = "A supported MUSIC_PALETTE_SENTINEL observation."
+		return r
+	}
 	deps.shuffle = func([]int) {}
 	counts := map[string]int{}
 	var mu sync.Mutex
@@ -105,6 +114,9 @@ func TestReactionPipelineSharesTasteNotEssayAndPreservesWholeReply(t *testing.T)
 				if strings.Contains(payload, leak) {
 					t.Errorf("voice got essay material %q", leak)
 				}
+			}
+			if !strings.Contains(payload, "MUSIC_PALETTE_SENTINEL") {
+				t.Error("musical context starved before reaching the voice")
 			}
 			if !strings.Contains(payload, "Раздражён") || !strings.Contains(req.Messages[0].Content, "CUSTOM_REACTION_PERSONA") {
 				t.Error("missing affect/persona")

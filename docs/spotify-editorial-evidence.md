@@ -61,10 +61,14 @@ values fail closed before research or generation rather than silently downgradin
    the full research: a freely chosen finite album rating (null for tracks),
    overall verdict, emotional response and up to three source-indexed grounds.
    This is structured output, not hidden reasoning and not a public essay draft.
-2. All configured voices receive only type/artist/title/year, that rating and the
-   emotional response. They do **not** receive the research articles, the private
-   verdict/basis, or a previous review's wording. They are free to react without
-   rehearsing a doctrine, quoting critics or explaining their score.
+2. All configured voices receive type/artist/title/year, that rating, the emotional
+   response and optional concrete musical material: each source's subject/scope,
+   reported observation and supporting excerpt. They do **not** receive the research
+   essays, praise/criticism/argument outlines, the private verdict/basis or a prior
+   review's wording. The material is available, not a list of topics to cover.
+   They may develop a specific musical impression or give a raw fragment without
+   rehearsing a doctrine, quoting critics or explaining their score. Neither an
+   essay nor a tiny generic mood capsule is required.
 3. Voices must preserve the assessment's actual rating. A different score is a
    rejected original candidate, never clamped or silently replaced. The judge
    receives full research, the assessment and anonymous whole candidates.
@@ -86,7 +90,9 @@ parsed data and request-message hash, plus the actual speaker-message hash and
 ordinary complete candidate/judge provenance. A reaction run compares different
 expressions of **one shared judgment**, not independently chosen author scores.
 Private verdicts and complete source arguments remain available to the selector
-and audit even though they are not sent to the speakers. This additional model
+and audit even though they are not sent to the speakers. Concrete source
+observations remain available to the voices so freedom from essay structure does
+not become information starvation. This additional model
 call is a pipeline change; it is not honestly described as a prompt-only override.
 
 ## Author and selector
@@ -108,7 +114,8 @@ vulgar reaction is eligible; a longer response is also eligible when the author
 has something to say. JSON shape, nonempty text and finite/null rating rules
 remain enforced. A degraded single-author run is not a two-author comparison.
 Preserve every failed/rejected response and never replace its original rating
-after generation.
+after generation. A frozen upstream rating is not permission for the selector
+to waive text/score coherence: an incoherent pair must be rejected, not repaired.
 
 Release verification includes actual fresh research → authors → configured judge
 without publication, exact final prompt/config readback, and a distinct positive

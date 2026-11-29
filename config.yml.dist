@@ -90,7 +90,8 @@ spotify:
 spotify_review_prompt:
 # Empty/direct preserves the existing single/ensemble writer protocol.
 # reaction: first configured author makes one private source-grounded assessment;
-# parallel speakers receive only metadata, its freely chosen rating and affect.
+# parallel speakers receive metadata, its freely chosen rating and affect, plus
+# optional reported musical observations/excerpts (not critic essay outlines).
 # A judge with full evidence is REQUIRED even with one speaker; failures fail closed.
 # No length/argument/score-explanation requirement applies to the public reaction.
 spotify_review_style: direct

@@ -9,6 +9,7 @@ func TestReviewJudgeAllowsUnstatedArgumentAndChecksScoreCoherence(t *testing.T) 
 	for _, rule := range []string{
 		"A brief, blunt reaction can be a complete review",
 		"rating must express the same evaluative verdict",
+		"An author-chosen or frozen assessment rating does not excuse a verdict/score mismatch",
 		"First-person taste and clearly figurative emotional language are not claims of first-hand listening",
 		"Do not impose a musical doctrine of your own",
 		"a chain of interchangeable metaphors is not character",

@@ -216,7 +216,7 @@ func generateSpotifyReviewWithDeps(ctx context.Context, chatID *int64, typ, arti
 			return "", sql.NullFloat64{}, "", fmt.Errorf("invalid review assessment")
 		}
 		a.Assessment.Data = &assessment
-		voiceReq := buildSpotifyReactionRequest(model, typ, artist, title, year, assessment, opts.ReactionPrompt)
+		voiceReq := buildSpotifyReactionRequest(model, typ, artist, title, year, assessment, research, opts.ReactionPrompt)
 		voiceMessages, _ := json.Marshal(voiceReq.Messages)
 		a.PromptSHA256 = fmt.Sprintf("%x", sha256.Sum256(voiceMessages))
 		// The judge gets full evidence; voices get affect, not an essay outline.
@@ -246,7 +246,7 @@ func generateSpotifyReviewWithDeps(ctx context.Context, chatID *int64, typ, arti
 			}
 			req := buildSpotifyReviewCompletionRequest(model, prompt, typ)
 			if reaction {
-				req = buildSpotifyReactionRequest(model, typ, artist, title, year, assessment, opts.ReactionPrompt)
+				req = buildSpotifyReactionRequest(model, typ, artist, title, year, assessment, research, opts.ReactionPrompt)
 			}
 			resp, callErr := spotifyReviewCompletionWithTimeout(candidateCtx, opts.Timeout, deps.complete, model, req)
 			c.ResponseID = resp.ID
@@ -424,7 +424,7 @@ const spotifyReviewJudgeInstructions = `Select one WHOLE candidate review and it
 Prioritize factual grounding: reject invented quotes, consensus, biography, musical details, sound inferred from Spotify titles, undocumented sequencing or an explicit invented listening history. Judge against the shared grounding; do not invent new facts. First-person taste and clearly figurative emotional language are not claims of first-hand listening. Do not require or reward hedges such as "based on descriptions" merely to make an emotional reaction eligible. A subjective reaction is not a fabricated musical fact.
 A brief, blunt reaction can be a complete review. Do not require a developed argument, track examples, explanations of the rating, balanced praise/criticism, a narrative arc or a conclusion. The author may leave their reasoning unstated. Do not reject an offhand, vulgar, colloquial or fragmentary verdict merely because it is not a polished essay. Equally, do not demand brevity or profanity from a writer who has something worth saying at length. Length is not quality; a chain of interchangeable metaphors is not character.
 Respect the installed persona. Choose the response that best expresses an individual judgment and reaction, not the one that best demonstrates diligence or critical vocabulary. Do not reward profanity, low ratings or harshness for their own sake, and do not penalize them merely for being blunt. Preserve freedom for equally unreserved enthusiasm. Published opinions are material, not a vote count or a prescribed verdict. Do not impose a musical doctrine of your own.
-The candidate's rating must express the same evaluative verdict as its text. Do not demand a source-average rating, a long explanation or a replacement score. Explain your selection in terms of the writer's voice and verdict/score coherence, with factual problems if any, without inventing an argument the writer did not supply. A single candidate can be selected or rejected: one surviving candidate is not automatically suitable for publication.
+The candidate's rating must express the same evaluative verdict as its text. An author-chosen or frozen assessment rating does not excuse a verdict/score mismatch. Reject an incoherent pair; never approve it merely because the number was supplied upstream, and never invent or substitute a replacement score. Do not demand a source-average rating, a long explanation or a replacement score. Explain your selection in terms of the writer's voice and verdict/score coherence, with factual problems if any, without inventing an argument the writer did not supply. A single candidate can be selected or rejected: one surviving candidate is not automatically suitable for publication.
 Return exactly one JSON object, without markdown: {"selected_id":"candidate_1","reason":"Why this candidate is best","rejected_ids":[]}. For all-reject use selected_id=null and rejected_ids containing every offered ID. Return only the structured decision: selected_id is an offered ID, or null if NONE is suitable for publication. reason explains the choice or rejection. rejected_ids lists candidates unsuitable for publication (all offered IDs when selected_id is null). Do not return a replacement text or rating.`
 
 func buildSpotifyReviewJudgeRequest(model, prompt, grounding string, candidates []spotifyReviewCandidate, order []int) openai.ChatCompletionRequest {

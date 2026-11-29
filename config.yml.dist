@@ -88,6 +88,16 @@ spotify:
 # plugins/spotify/default_review_prompt.txt. A custom template may use
 # {type}, {title}, {year}, {artist}, {grounding}; factual/output safeguards remain.
 spotify_review_prompt:
+# Empty/direct preserves the existing single/ensemble writer protocol.
+# reaction: first configured author makes one private source-grounded assessment;
+# parallel speakers receive only metadata, its freely chosen rating and affect.
+# A judge with full evidence is REQUIRED even with one speaker; failures fail closed.
+# No length/argument/score-explanation requirement applies to the public reaction.
+spotify_review_style: direct
+# Optional trusted SYSTEM persona for reaction style (not a template).
+# Empty uses plugins/spotify/default_reaction_prompt.txt. Model/source data stay USER data.
+# spotify_review_prompt is used only by direct style, never as reaction instructions.
+spotify_reaction_prompt:
 # Independent research route: empty/perplexity/sonar retains OpenRouter Sonar.
 # For richer native search with provider source URLs, explicitly select e.g.
 # openai/gpt-6.1-sol:online (Codex auth, no provider fallback; max 100 seconds).
@@ -102,7 +112,8 @@ spotify_review_microblog_auth:
 spotify_review_candidate_models: []
 # Default when ensemble is enabled: openai/gpt-6.1-sol.
 spotify_review_judge_model:
-# Per-candidate and judge deadline; 0/missing means 300 seconds.
+# Per-candidate and judge deadline in direct style; in reaction style this is
+# the whole research/assessment/voices/judge budget. 0/missing means 300 seconds.
 spotify_review_timeout_seconds: 300
 # Optional durable JSONL audit directory. Always logs structured audit before publication.
 # When configured, an append failure blocks publication. Protect logs: they contain review drafts.

@@ -19,7 +19,8 @@ const (
 )
 
 // ReviewSettings is the effective author configuration for a scope. JudgeModel
-// inherits independently and is not invoked in single mode.
+// inherits independently. Direct single mode omits it; reaction style requires it
+// even for one configured voice.
 type ReviewSettings struct {
 	Mode       string
 	Models     []string

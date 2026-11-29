@@ -105,6 +105,8 @@ type Configuration struct {
 	SelfPromptConfig             SelfPromptConfig       `yaml:"selfprompt"`
 	SpotifyConfig                SpotifyConfig          `yaml:"spotify"`
 	SpotifyReviewPrompt          string                 `yaml:"spotify_review_prompt"`
+	SpotifyReviewStyle           string                 `yaml:"spotify_review_style"`
+	SpotifyReactionPrompt        string                 `yaml:"spotify_reaction_prompt"`
 	SpotifyResearchModel         string                 `yaml:"spotify_research_model"`
 	SpotifyReviewMicroblogAuth   string                 `yaml:"spotify_review_microblog_auth"`
 	SpotifyReviewCandidateModels []string               `yaml:"spotify_review_candidate_models"`

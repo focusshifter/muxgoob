@@ -55,7 +55,7 @@ func (r spotifyResearch) hasAlbumEvidence() bool {
 }
 func (r spotifyResearch) render() string {
 	data, _ := json.Marshal(r)
-	return "Attributed published criticism (provider citations establish URL provenance, NOT independent verification of the musical claims). Repeated coverage by the same publication is one editorial voice; repeated arrangement descriptions are not independent corroboration. Preserve the actual arguments (musical observations and why they support each judgment), including opposing judgments, rather than averaging them into consensus or reducing them to scores or adjectives. Source scores are not musical evidence; this dossier is not independent listening:\n" + string(data)
+	return "Background research data, not a writing checklist. Attributed published opinions and observations; provider citations establish URL provenance, NOT independent verification of musical claims. Repeated coverage by the same publication is one editorial voice, not independent corroboration. Source scores are not musical evidence. The dossier does not establish first-hand listening. Its arguments and contrasting judgments are available material, not required topics or a prescribed verdict:\n" + string(data)
 }
 
 func buildSpotifyGroundingQuery(typ, artist, title, year string) string {

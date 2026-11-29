@@ -862,7 +862,17 @@ func (p *AdminPlugin) handleSpotifyCommands(message *telebot.Message) {
 		if chatID != nil {
 			scope = fmt.Sprintf("for chat %d", *chatID)
 		}
-		bot.Send(message.Chat, fmt.Sprintf("Spotify plugin is %s %s\nReview mode: %s\nAuthors: %s\nJudge: %s (used only in ensemble mode)", status, scope, settings.Mode, strings.Join(settings.Models, ", "), settings.JudgeModel))
+		judgeUsage := "used only in ensemble mode"
+		styleDetails := ""
+		if registry.Config.SpotifyReviewStyle == "reaction" {
+			judgeUsage = "required in reaction style, including single-author mode"
+			assessmentModel := "unconfigured"
+			if len(settings.Models) > 0 {
+				assessmentModel = settings.Models[0]
+			}
+			styleDetails = "\nStyle: reaction\nShared assessment: " + assessmentModel + " (one additional call; voices preserve its rating)"
+		}
+		bot.Send(message.Chat, fmt.Sprintf("Spotify plugin is %s %s\nReview mode: %s\nAuthors: %s\nJudge: %s (%s)%s", status, scope, settings.Mode, strings.Join(settings.Models, ", "), settings.JudgeModel, judgeUsage, styleDetails))
 
 		// Also check if Spotify credentials are configured
 		if registry.Config.SpotifyConfig.ClientID == "" || registry.Config.SpotifyConfig.ClientSecret == "" {

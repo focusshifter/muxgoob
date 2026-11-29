@@ -13,6 +13,8 @@ contiguous `evidence_quote`, and an `observation` copied from that quote. Keep
 opposing arguments separate. A score or a generic adjective is not a substitute
 for musical reasons, including composition objections independent of production.
 Neither polarity is mandatory. Never invent details to fill required fields.
+The rendered dossier labels these as background, not a requirement to explain
+or reproduce the arguments in the reader-facing text.
 
 Arguments are bounded to 48–2400 bytes, observations to 16–1000 bytes and excerpts
 to 16–1600 bytes. The parser rejects malformed sources individually, keeps valid
@@ -47,14 +49,55 @@ Both routes use the same source query, album/single coverage guards, rendering
 and original-artifact audit. A cached or manually augmented dossier must not be
 reported as a fresh automatic end-to-end research test.
 
+## Direct and reaction protocols
+
+`spotify_review_style` is explicit. Empty or `direct` retains the existing
+single/ensemble protocol and `spotify_review_prompt` template. Unknown explicit
+values fail closed before research or generation rather than silently downgrading.
+
+`reaction` separates a source-grounded judgment from its public expression:
+
+1. The first effective configured author makes one shared private assessment from
+   the full research: a freely chosen finite album rating (null for tracks),
+   overall verdict, emotional response and up to three source-indexed grounds.
+   This is structured output, not hidden reasoning and not a public essay draft.
+2. All configured voices receive only type/artist/title/year, that rating and the
+   emotional response. They do **not** receive the research articles, the private
+   verdict/basis, or a previous review's wording. They are free to react without
+   rehearsing a doctrine, quoting critics or explaining their score.
+3. Voices must preserve the assessment's actual rating. A different score is a
+   rejected original candidate, never clamped or silently replaced. The judge
+   receives full research, the assessment and anonymous whole candidates.
+4. A successful factual/voice selection is mandatory, including when only one
+   voice is configured. Judge failures do not fall back to unchecked Opus or the
+   first surviving writer in this mode. Codex-to-OpenRouter cross-router fallback
+   is disabled throughout this pipeline; existing gateway-internal upstream policies
+   are unchanged. One deadline covers research through judge.
+
+The trusted reaction persona is `spotify_reaction_prompt`, or the embedded
+`plugins/spotify/default_reaction_prompt.txt` when absent. It is not a metadata
+replacement template. Source/model-produced content remains JSON user data,
+never system instructions. The direct-style prompt is not reused in this mode.
+`!spotify status` identifies reaction mode and the extra shared-assessment model.
+Research routing and all non-Spotify workloads are unchanged.
+
+Reaction audit retains the assessment model, response ID/model, original output,
+parsed data and request-message hash, plus the actual speaker-message hash and
+ordinary complete candidate/judge provenance. A reaction run compares different
+expressions of **one shared judgment**, not independently chosen author scores.
+Private verdicts and complete source arguments remain available to the selector
+and audit even though they are not sent to the speakers. This additional model
+call is a pipeline change; it is not honestly described as a prompt-only override.
+
 ## Author and selector
 
-The built-in voice is versioned in `plugins/spotify/default_review_prompt.txt`.
-A YAML override remains supported and must be independently read back on deploy.
+The direct built-in voice is versioned in `plugins/spotify/default_review_prompt.txt`.
+YAML voice overrides remain supported and must be independently read back on deploy.
 Character means an individual way of judging and reacting, not obligatory jokes,
-profanity, hostility, or a procession of interchangeable metaphors. The author
-chooses the rating freely. The scale supplies verbal calibration, not fixed steps
-or a target score. No release-specific rating ceilings belong in production.
+profanity, hostility, or a procession of interchangeable metaphors. The direct
+author or shared reaction assessment chooses the rating freely. The scale supplies
+verbal calibration, not fixed steps or a target score. No release-specific rating
+ceilings belong in production.
 
 The judge selects an entire original candidate, not a rewritten or averaged
 review. It respects the installed voice, checks any factual claims and score/

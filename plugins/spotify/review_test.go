@@ -20,8 +20,10 @@ func TestBuildSpotifyReviewPrompt_DefaultFallback(t *testing.T) {
 	prompt := buildSpotifyReviewPrompt("album", "World's End Girlfriend", "Helix of Frequency", "2025", "mixed reception")
 
 	checks := []string{
-		"азартный, придирчивый музыкальный критик",
-		"авторскую рецензию",
+		"Губян",
+		"Музыка для него не контент для оценки, а личное дело",
+		"Характер проявляется в наблюдении",
+		"рецензию",
 		"mixed reception",
 	}
 

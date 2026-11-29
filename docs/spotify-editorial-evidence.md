@@ -1,0 +1,68 @@
+# Spotify editorial evidence and voice
+
+Review quality has three independent gates: useful attributed musical arguments,
+an author with character, and a blinded selector that checks verdict/score
+coherence. Word counts and provider success alone are not editorial acceptance.
+
+## Evidence contract
+
+Each source carries its publication, exact cited URL, subject/scope/coverage,
+praise and/or criticism, an `argument` explaining observation → judgment, a
+contiguous `evidence_quote`, and an `observation` copied from that quote. Keep
+opposing arguments separate. A score or a generic adjective is not a substitute
+for musical reasons, including composition objections independent of production.
+Neither polarity is mandatory. Never invent details to fill required fields.
+
+Arguments are bounded to 48–2400 bytes, observations to 16–1000 bytes and excerpts
+to 16–1600 bytes. The parser rejects malformed sources individually, keeps valid
+siblings, and preserves album/single conflicts even in malformed entries. It
+checks quote/observation containment and rejects numeric/title-only evidence
+shapes, not through a genre or sentiment vocabulary. Brief observations remain
+eligible. If provider excerpts exist, at least one excerpt for that exact URL
+must contain the claimed quote; bare URL membership cannot bypass all mismatches.
+
+These are structural/provenance checks, not semantic proof or first-hand audio
+analysis. Source metadata without source text retains `provider_citation_only`;
+it does not prove that every quoted passage or interpretation is correct.
+
+## Independent research workload
+
+`spotify_research_model` does not follow the main reply model or either author:
+
+- Empty or `perplexity/sonar`: existing OpenRouter Sonar route and credentials;
+  25-second passes within 55 seconds, at most six sources per pass.
+- An explicit `openai/gpt-…:online` ID: Codex native web search, no provider
+  fallback, 90-second passes within a 100-second total research budget.
+- Unsupported explicit routes fail closed rather than pretending to search.
+
+Cited Codex requests include `web_search_call.action.sources`. JSON-only answers
+may carry no citation annotations: the native search item's source metadata is
+needed. The adapter collects bounded native source URLs and genuine URL citation
+annotations only, never URLs declared inside the model's JSON or prose. It does
+not fetch arbitrary source URLs on the host. Ordinary Codex completions retain
+their previous payload and parsing behavior.
+
+Both routes use the same source query, album/single coverage guards, rendering
+and original-artifact audit. A cached or manually augmented dossier must not be
+reported as a fresh automatic end-to-end research test.
+
+## Author and selector
+
+The built-in voice is versioned in `plugins/spotify/default_review_prompt.txt`.
+A YAML override remains supported and must be independently read back on deploy.
+Character means an individual way of judging and reacting, not obligatory jokes,
+profanity, hostility, or a procession of interchangeable metaphors. The author
+chooses the rating freely. The scale supplies verbal calibration, not fixed steps
+or a target score. No release-specific rating ceilings belong in production.
+
+The judge selects an entire original candidate, not a rewritten or averaged
+review. It requires musical argument AND character, checks score/verdict
+coherence, and may reject the sole surviving candidate. A degraded single-author
+run is not a two-author comparison. Preserve every failed/rejected response and
+never replace its original rating after generation.
+
+Release verification includes actual fresh research → authors → configured judge
+without publication, exact final prompt/config readback, and a distinct positive
+control so that fixing a bad album does not become an indiscriminate hostile
+filter. Existing review rows and Telegraph pages remain unchanged unless their
+regeneration is explicitly authorized.

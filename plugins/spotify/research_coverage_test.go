@@ -22,7 +22,7 @@ func TestAlbumCoverageRejectsActualLivePreviewFailures(t *testing.T) {
 	} {
 		// Replay the actual failure shape: model labels a single/preview page album,
 		// with plausible praise and provider citation membership.
-		s := spotifyCriticism{Publication: "Post-Punk.com", URL: tc.url, Subject: "Sound of the Void", Scope: "album", Coverage: "full_album_appraisal", Praise: "The record expands its vocabulary and gives melody more room.", EvidenceQuote: tc.quote}
+		s := spotifyCriticism{Publication: "Post-Punk.com", URL: tc.url, Subject: "Sound of the Void", Scope: "album", Coverage: "full_album_appraisal", Praise: "The record expands its vocabulary and gives melody more room.", Argument: "The model claims that expanded vocabulary and increased melodic emphasis give the record a broader range, treating that change as its reason for praise.", Observation: tc.quote, EvidenceQuote: tc.quote}
 		resp := encodeResearchFixture(t, []spotifyCriticism{s}, []researchCitation{{URL: tc.url}})
 		got, _ := parseSpotifyResearch(resp, "album", []string{"Sound of the Void"})
 		if got.hasAlbumEvidence() {
@@ -37,6 +37,7 @@ func TestAlbumCoverageRejectsActualLivePreviewFailures(t *testing.T) {
 		s.Scope = "single"
 		s.Coverage = "track_appraisal"
 		s.Praise = "Melody and rhythmic force work together in this named song."
+		s.Argument = "The single appraisal ties the named song’s melodic emphasis to its rhythmic force; their interaction is its basis for praise, not evidence about the entire album."
 		resp = encodeResearchFixture(t, []spotifyCriticism{s}, resp.Citations)
 		got, err := parseSpotifyResearch(resp, "single", []string{tc.track})
 		if err != nil || len(got.Sources) != 1 {

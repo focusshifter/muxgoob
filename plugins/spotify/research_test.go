@@ -12,11 +12,13 @@ import (
 )
 
 func criticismFixture(subject, scope string) researchResponse {
-	r := spotifyResearch{Sources: []spotifyCriticism{{Publication: "Example Critic", URL: "https://critic.example/review", Subject: subject, Scope: scope, Coverage: map[string]string{"album": "full_album_appraisal", "single": "track_appraisal"}[scope], Praise: "The double-time chorus expands the vocal approach.", Criticism: "", EvidenceQuote: "especially on the double-time chorus"}}}
+	r := spotifyResearch{Sources: []spotifyCriticism{{Publication: "Example Critic", URL: "https://critic.example/review", Subject: subject, Scope: scope, Coverage: map[string]string{"album": "full_album_appraisal", "single": "track_appraisal"}[scope], Praise: "The double-time chorus expands the vocal approach.", Criticism: "", Argument: "The critic locates the expanded vocal approach especially in the double-time chorus, identifying where the song changes the vocal treatment.", Observation: "especially on the double-time chorus", EvidenceQuote: "especially on the double-time chorus"}}}
 	if scope == "album" {
 		r.Sources[0].URL = "https://critic.example/" + strings.ReplaceAll(strings.ToLower(subject), " ", "-") + "-review"
 		r.Sources[0].Praise = "Across the full record, contrasting vocal arrangements and varied rhythms sustain its momentum."
 		r.Sources[0].EvidenceQuote = "contrasting vocal arrangements and varied rhythms sustain its momentum"
+		r.Sources[0].Observation = r.Sources[0].EvidenceQuote
+		r.Sources[0].Argument = "The contrasting vocal arrangements and varied rhythms sustain momentum across the record; their differences are the critic’s reason for valuing the full album."
 	}
 	data, _ := json.Marshal(r)
 	return researchResponse{Content: string(data), Citations: []researchCitation{{URL: r.Sources[0].URL}}}
@@ -144,10 +146,10 @@ func TestCriticismURLRejectsUnsafeURLs(t *testing.T) {
 // A fixture is not substituted for a live provider response or source retrieval.
 func TestKontravoidEditorialFixturePreservesScopeAndDisagreement(t *testing.T) {
 	r := spotifyResearch{Sources: []spotifyCriticism{
-		{Publication: "I Die: You Die", URL: "https://www.idieyoudie.com/2026/09/08/tracks-september-8th-2026/", Subject: "Without", Scope: "single", Coverage: "track_appraisal", Praise: "Expanded vocal approach, especially the double-time chorus.", EvidenceQuote: "especially on the double-time chorus"},
-		{Publication: "Post-Punk.com", URL: "https://post-punk.com/kontravoid-announces-new-album-sound-of-the-void-listen-to-new-track-without/", Subject: "Without", Scope: "single", Coverage: "track_appraisal", Praise: "Pulsing bass, alarm-like synths and precise heavy drums expand the vocabulary.", EvidenceQuote: "an alarm-like synthwave figure"},
-		{Publication: "I Die: You Die", URL: "https://www.idieyoudie.com/2026/09/28/tracks-september-27th-2026/", Subject: "Chances", Scope: "single", Coverage: "track_appraisal", Praise: "Catchy, danceable, melancholic but forceful electro-pop.", EvidenceQuote: "catchy, danceable, melancholic but forceful"},
-		{Publication: "Post-Punk.com", URL: "https://post-punk.com/kontravoid-severs-expectations-with-sinister-synthpop-single-chances/", Subject: "Chances", Scope: "single", Coverage: "track_appraisal", Praise: "Melody and hooks move forward without abandoning abrasive coldwave and EBM force.", EvidenceQuote: "Chances simply drags it forward"},
+		{Publication: "I Die: You Die", URL: "https://www.idieyoudie.com/2026/09/08/tracks-september-8th-2026/", Subject: "Without", Scope: "single", Coverage: "track_appraisal", Praise: "Expanded vocal approach, especially the double-time chorus.", Argument: "The critic identifies the double-time chorus as the specific location of the expanded vocal approach, rather than claiming expansion without an example.", Observation: "especially on the double-time chorus", EvidenceQuote: "especially on the double-time chorus"},
+		{Publication: "Post-Punk.com", URL: "https://post-punk.com/kontravoid-announces-new-album-sound-of-the-void-listen-to-new-track-without/", Subject: "Without", Scope: "single", Coverage: "track_appraisal", Praise: "Pulsing bass, alarm-like synths and precise heavy drums expand the vocabulary.", Argument: "The pulsing bass, alarm-like synth figure and precise heavy drums are the concrete sounds underlying the critic’s claim of an expanded vocabulary.", Observation: "an alarm-like synthwave figure", EvidenceQuote: "an alarm-like synthwave figure"},
+		{Publication: "I Die: You Die", URL: "https://www.idieyoudie.com/2026/09/28/tracks-september-27th-2026/", Subject: "Chances", Scope: "single", Coverage: "track_appraisal", Praise: "Catchy, danceable, melancholic but forceful electro-pop.", Argument: "The critic values the song’s combination of danceability and melancholy: its catchiness coexists with force rather than displacing it.", Observation: "catchy, danceable, melancholic but forceful", EvidenceQuote: "catchy, danceable, melancholic but forceful"},
+		{Publication: "Post-Punk.com", URL: "https://post-punk.com/kontravoid-severs-expectations-with-sinister-synthpop-single-chances/", Subject: "Chances", Scope: "single", Coverage: "track_appraisal", Praise: "Melody and hooks move forward without abandoning abrasive coldwave and EBM force.", Argument: "The critic’s praise concerns the forward movement of melody and hooks while coldwave abrasion and EBM force remain, not abrasion as a defect.", Observation: "Chances simply drags it forward", EvidenceQuote: "Chances simply drags it forward"},
 	}}
 	data, _ := json.Marshal(r)
 	resp := researchResponse{Content: string(data)}
@@ -166,6 +168,9 @@ func TestKontravoidEditorialFixturePreservesScopeAndDisagreement(t *testing.T) {
 	opposing.Publication = "Synthetic opposing critic"
 	opposing.Praise = ""
 	opposing.Criticism = "The chorus is repetitive and the vocal delivery lacks variation."
+	opposing.Argument = "The repetitive chorus and unvarying vocal delivery prevent a change of emphasis, so the synthetic critic judges the song to be monotonous."
+	opposing.EvidenceQuote = "The repetitive chorus and unvarying vocal delivery prevent a change of emphasis, so the song is monotonous."
+	opposing.Observation = "The repetitive chorus and unvarying vocal delivery prevent a change of emphasis"
 	r.Sources = append(r.Sources, opposing)
 	data, _ = json.Marshal(r)
 	resp.Content = string(data)
@@ -204,7 +209,7 @@ func TestRequestSpotifyResearchProviderCitations(t *testing.T) {
 				if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
 					t.Fatal(err)
 				}
-				if payload["max_tokens"] != float64(2400) || payload["model"] != "perplexity/sonar" {
+				if payload["max_tokens"] != float64(4600) || payload["model"] != "perplexity/sonar" {
 					t.Fatalf("bad payload %+v", payload)
 				}
 				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(string(body)))}, nil

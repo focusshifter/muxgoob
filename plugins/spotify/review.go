@@ -76,8 +76,7 @@ func spotifyReviewGrounding(research string, album *SpotifyAlbum) string {
 func buildSpotifyReviewPrompt(typ, artist, title, year, grounding string) string {
 	base := registry.Config.SpotifyReviewPrompt
 	if strings.TrimSpace(base) == "" {
-		// Default prompt for fallback if not configured
-		base = "Ты Губи — азартный, придирчивый музыкальный критик с характером. Напиши по-русски авторскую рецензию на {type} \"{title}\" ({year}) исполнителя {artist}. Веди читателя за своей мыслью, находи точные образы; радуйся удачам без стеснения, не утешай слабую музыку из вежливости. Шути заливисто, в том числе про пердеж, если это смешно и попадает в мысль. Сведения ниже используй как материал, а не как чужой вердикт. Обычный текст без Markdown.\n\nСведения о релизе:\n{grounding}"
+		base = defaultSpotifyReviewPrompt
 	}
 
 	repl := func(s, k, v string) string { return strings.ReplaceAll(s, k, v) }

@@ -48,8 +48,8 @@ openrouter_api_key: no_key
 # Model IDs pass through unchanged, including orcarouter/auto and orcarouter/free.
 # Also supported for vision, selfprompt, image-prompt composition, Spotify writers/judge,
 # and dedicated image generation via the image provider or per-model routing prefix.
-# Spotify Sonar published-research/citations intentionally still require OpenRouter:
-# research.go relies on OpenRouter's citation envelope; it is NOT silently rerouted.
+# Spotify Sonar research still uses OpenRouter's citation envelope, never Orca.
+# Explicit spotify_research_model can instead select cited Codex native search.
 orcarouter_api_key:
 # Optional explicit-only AllModels text/tools/vision route; never selected by default.
 # Use ai_provider: allmodels OR a single-model prefix allmodels:<opaque/model>.
@@ -84,15 +84,15 @@ spotify:
 
 # Gooby the Music Critic
 # https://api.telegra.ph/createAccount?short_name=foo&author_name=bar
-spotify_review_prompt: |
-    Supports templating! See plugins/spotify/review.go
-    Write a witty review in RUSSIAN about the {type} "{title}" ({year}) by {artist}.
-    Semi-follow the overall consensus from the facts below instead of being automatically harsh.
-    Mention both what works and what does not, using concrete musical observations.
-    If the type is album, choose any numeric rating and return it in the structured album_rating field; 0–10 is a guide, not a hard range, and fractional values are allowed.
-    No Markdown, plain text only.
-
-    {grounding}
+# Empty uses the versioned, character-preserving voice in
+# plugins/spotify/default_review_prompt.txt. A custom template may use
+# {type}, {title}, {year}, {artist}, {grounding}; factual/output safeguards remain.
+spotify_review_prompt:
+# Independent research route: empty/perplexity/sonar retains OpenRouter Sonar.
+# For richer native search with provider source URLs, explicitly select e.g.
+# openai/gpt-6.1-sol:online (Codex auth, no provider fallback; max 100 seconds).
+# Neither the reply model nor writer models implicitly change this workload.
+spotify_research_model:
 spotify_review_microblog_auth:
 # Opt in ONLY by configuring candidates; empty/missing keeps the legacy single-model route.
 # Example candidates: [anthropic/claude-opus-5.5, openai/gpt-6.1-sol]

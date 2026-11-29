@@ -122,6 +122,7 @@ type codexRequest struct {
 	Stream           bool     `json:"stream"`
 	Input            []any    `json:"input"`
 	Tools            []any    `json:"tools,omitempty"`
+	Include          []string `json:"include,omitempty"`
 	Temperature      *float32 `json:"temperature,omitempty"`
 	TopP             *float32 `json:"top_p,omitempty"`
 	FrequencyPenalty *float32 `json:"frequency_penalty,omitempty"`
@@ -227,6 +228,7 @@ type codexEvent struct {
 		ID        string `json:"id"`
 		CreatedAt int64  `json:"created_at"`
 		Model     string `json:"model"`
+		Status    string `json:"status"`
 		Usage     *struct {
 			InputTokens  int `json:"input_tokens"`
 			OutputTokens int `json:"output_tokens"`
@@ -252,11 +254,15 @@ type codexEvent struct {
 }
 
 func (c *Client) CreateChatCompletion(ctx context.Context, request openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+	sink := citationSinkFromContext(ctx)
 	payload, err := c.buildRequest(request)
 	if err != nil {
 		return openai.ChatCompletionResponse{}, err
 	}
 
+	if sink != nil {
+		payload.Include = []string{"web_search_call.action.sources"}
+	}
 	authPath, accessToken, err := c.loadAuthFile()
 	if err != nil {
 		if fallbackEnabled(ctx, c) {
@@ -273,7 +279,9 @@ func (c *Client) CreateChatCompletion(ctx context.Context, request openai.ChatCo
 	if err != nil {
 		return openai.ChatCompletionResponse{}, fmt.Errorf("marshal codex request: %w", err)
 	}
-	log.Printf("[openaicodex] request configured_model=%s payload_model=%s input_items=%d tools=%d fallback_enabled=%t", request.Model, payload.Model, len(payload.Input), len(payload.Tools), fallbackEnabled(ctx, c))
+	if sink == nil {
+		log.Printf("[openaicodex] request configured_model=%s payload_model=%s input_items=%d tools=%d fallback_enabled=%t", request.Model, payload.Model, len(payload.Input), len(payload.Tools), fallbackEnabled(ctx, c))
+	}
 
 	url := strings.TrimRight(c.baseURL, "/") + "/responses"
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -307,7 +315,9 @@ func (c *Client) CreateChatCompletion(ctx context.Context, request openai.ChatCo
 					accessToken = refreshedToken
 					continue
 				}
-				log.Printf("[openaicodex] token refresh failed: %v", refreshErr)
+				if sink == nil {
+					log.Printf("[openaicodex] token refresh failed: %v", refreshErr)
+				}
 			}
 			if fallbackEnabled(ctx, c) {
 				fallback := fallbackRequest(request)
@@ -319,12 +329,12 @@ func (c *Client) CreateChatCompletion(ctx context.Context, request openai.ChatCo
 			return openai.ChatCompletionResponse{}, fmt.Errorf("codex responses error: status=%d body=%s", httpResp.StatusCode, strings.TrimSpace(string(respBody)))
 		}
 
-		resp, parseErr := parseSSE(httpResp.Body)
+		resp, parseErr := parseSSEWithCitationSink(httpResp.Body, sink)
 		httpResp.Body.Close()
 		if parseErr != nil {
 			return openai.ChatCompletionResponse{}, parseErr
 		}
-		if shouldRetryEmptyStop(resp) {
+		if sink == nil && shouldRetryEmptyStop(resp) {
 			if attempt < 2 {
 				log.Printf("[openaicodex] empty stop response on attempt=%d, retrying once", attempt)
 				continue
@@ -746,12 +756,17 @@ func persistRefreshedAuthFile(authPath string, raw []byte, accessToken string, r
 }
 
 func parseSSE(body io.Reader) (openai.ChatCompletionResponse, error) {
+	return parseSSEWithCitationSink(body, nil)
+}
+
+func parseSSEWithCitationSink(body io.Reader, sink *citationSink) (openai.ChatCompletionResponse, error) {
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 0, 64*1024), 1024*1024)
 
 	response := openai.ChatCompletionResponse{}
 	assistantText := ""
 	toolCalls := make([]openai.ToolCall, 0, 1)
+	completed := false
 
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -762,13 +777,18 @@ func parseSSE(body io.Reader) (openai.ChatCompletionResponse, error) {
 		if err := json.Unmarshal([]byte(strings.TrimPrefix(line, "data: ")), &event); err != nil {
 			return openai.ChatCompletionResponse{}, fmt.Errorf("decode codex event: %w", err)
 		}
+		if sink != nil {
+			sink.capture([]byte(strings.TrimPrefix(line, "data: ")))
+		}
 		switch event.Type {
 		case "response.created":
 			response.ID = event.Response.ID
 			response.Object = "chat.completion"
 			response.Created = event.Response.CreatedAt
 			response.Model = event.Response.Model
-			log.Printf("[openaicodex] response created id=%s model=%s", response.ID, response.Model)
+			if sink == nil {
+				log.Printf("[openaicodex] response created id=%s model=%s", response.ID, response.Model)
+			}
 		case "response.output_item.done":
 			switch event.Item.Type {
 			case "message":
@@ -777,7 +797,9 @@ func parseSSE(body io.Reader) (openai.ChatCompletionResponse, error) {
 						assistantText += content.Text
 					}
 				}
-				log.Printf("[openaicodex] response message chunk content_len=%d", len(assistantText))
+				if sink == nil {
+					log.Printf("[openaicodex] response message chunk content_len=%d", len(assistantText))
+				}
 			case "function_call":
 				toolCalls = append(toolCalls, openai.ToolCall{
 					ID:   event.Item.CallID,
@@ -787,9 +809,19 @@ func parseSSE(body io.Reader) (openai.ChatCompletionResponse, error) {
 						Arguments: event.Item.Arguments,
 					},
 				})
-				log.Printf("[openaicodex] response tool_call name=%s call_id=%s", event.Item.Name, event.Item.CallID)
+				if sink == nil {
+					log.Printf("[openaicodex] response tool_call name=%s call_id=%s", event.Item.Name, event.Item.CallID)
+				}
+			}
+		case "response.failed", "response.incomplete":
+			if sink != nil {
+				return openai.ChatCompletionResponse{}, fmt.Errorf("cited response did not complete successfully")
 			}
 		case "response.completed":
+			if sink != nil && (event.Response.Error != nil || (event.Response.Status != "" && event.Response.Status != "completed")) {
+				return openai.ChatCompletionResponse{}, fmt.Errorf("cited response reported an unsuccessful terminal status")
+			}
+			completed = true
 			if event.Response.Usage != nil {
 				response.Usage = openai.Usage{
 					PromptTokens:     event.Response.Usage.InputTokens,
@@ -805,6 +837,9 @@ func parseSSE(body io.Reader) (openai.ChatCompletionResponse, error) {
 	if err := scanner.Err(); err != nil {
 		return openai.ChatCompletionResponse{}, fmt.Errorf("read codex event stream: %w", err)
 	}
+	if sink != nil && !completed {
+		return openai.ChatCompletionResponse{}, fmt.Errorf("cited response stream ended before completion")
+	}
 	if response.ID == "" {
 		return openai.ChatCompletionResponse{}, fmt.Errorf("codex response stream did not include response.created")
 	}
@@ -816,14 +851,18 @@ func parseSSE(body io.Reader) (openai.ChatCompletionResponse, error) {
 			Role:      openai.ChatMessageRoleAssistant,
 			ToolCalls: toolCalls,
 		}
-		log.Printf("[openaicodex] completion finished reason=tool_calls tool_calls=%d", len(toolCalls))
+		if sink == nil {
+			log.Printf("[openaicodex] completion finished reason=tool_calls tool_calls=%d", len(toolCalls))
+		}
 	} else {
 		choice.FinishReason = openai.FinishReasonStop
 		choice.Message = openai.ChatCompletionMessage{
 			Role:    openai.ChatMessageRoleAssistant,
 			Content: assistantText,
 		}
-		log.Printf("[openaicodex] completion finished reason=stop content_len=%d", len(assistantText))
+		if sink == nil {
+			log.Printf("[openaicodex] completion finished reason=stop content_len=%d", len(assistantText))
+		}
 	}
 	response.Choices = []openai.ChatCompletionChoice{choice}
 	return response, nil

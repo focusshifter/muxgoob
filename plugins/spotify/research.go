@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 	"unicode"
@@ -28,6 +29,8 @@ type spotifyCriticism struct {
 	Coverage      string `json:"coverage"`
 	Praise        string `json:"praise"`
 	Criticism     string `json:"criticism"`
+	Argument      string `json:"argument"`
+	Observation   string `json:"observation"`
 	EvidenceQuote string `json:"evidence_quote"`
 	Provenance    string `json:"provenance,omitempty"`
 }
@@ -52,11 +55,11 @@ func (r spotifyResearch) hasAlbumEvidence() bool {
 }
 func (r spotifyResearch) render() string {
 	data, _ := json.Marshal(r)
-	return "Attributed published criticism (provider citations establish URL provenance, NOT independent verification of the musical claims). Repeated coverage by the same publication is one editorial voice; repeated arrangement descriptions are not independent corroboration. Preserve opposing judgments rather than averaging them into consensus:\n" + string(data)
+	return "Attributed published criticism (provider citations establish URL provenance, NOT independent verification of the musical claims). Repeated coverage by the same publication is one editorial voice; repeated arrangement descriptions are not independent corroboration. Preserve the actual arguments (musical observations and why they support each judgment), including opposing judgments, rather than averaging them into consensus or reducing them to scores or adjectives. Source scores are not musical evidence; this dossier is not independent listening:\n" + string(data)
 }
 
 func buildSpotifyGroundingQuery(typ, artist, title, year string) string {
-	return fmt.Sprintf(`Research independent published music criticism of the %s %s - %s (%s). Find publication name and critic's praise or criticism with concrete musical reasons. %s Exclude artist/label promotion, announcement-only passages, store listings, biographical facts and absence-of-reviews commentary. Keep substantive independent editorial musical analysis even on a page titled as an announcement; classify the passage, not the page headline. Return ONLY JSON {"sources":[{"publication":"name","url":"exact cited URL","subject":"exact album or track title","scope":"album or single","coverage":"full_album_appraisal or track_appraisal","praise":"concrete musical praise or empty string","criticism":"concrete musical criticism or empty string","evidence_quote":"one short contiguous exact excerpt supporting the musical judgment; no stitching, paraphrase, added quotation marks or ellipses"}]}. At most 6 entries. Preserve opposing judgments separately with attribution, never invent consensus. Do not manufacture negative criticism from descriptions of distortion, abrasive timbre, chaos, disintegration or menace: these may be praised musical effects. Put a passage into criticism only if the author explicitly expresses a negative judgment; do not turn descriptive metaphors into complaints. Never relabel criticism of a different album/year as criticism of this release. At least one of praise/criticism must be substantive and contain concrete musical observations: rhythm, bass, synth timbre, melody, hooks, vocals, arrangement or musical structure. General acclaim such as top of his game, expanding the vocabulary, a new direction or release promises alone is NOT usable criticism. Summarize the actual musical details, not just the promotional verdict. The evidence excerpt must support those details. Prefer distinct editorial voices, including independent track-roundup critics; do not pad with repeated paraphrases of one page. Copy URLs from actual search citations, not memory. No usable criticism means {"sources":[]}, not an essay.`, typ, artist, title, year, researchScopeInstruction(typ))
+	return fmt.Sprintf(`Research independent published music criticism of the %s %s - %s (%s). Find publication name and critic's praise or criticism with concrete musical reasons. %s Exclude artist/label promotion, announcement-only passages, store listings, biographical facts and absence-of-reviews commentary. Keep substantive independent editorial musical analysis even on a page titled as an announcement; classify the passage, not the page headline. Return ONLY JSON {"sources":[{"publication":"name","url":"exact cited URL","subject":"exact album or track title","scope":"album or single","coverage":"full_album_appraisal or track_appraisal","praise":"concrete musical praise or empty string","criticism":"concrete musical criticism or empty string","observation":"one exact contiguous musical or compositional observation copied from evidence_quote, not the title or verdict (16-1000 bytes)","argument":"source-grounded explanation of what the critic observes in the music and WHY that supports the judgment, including the strongest relevant opposing argument if present (48-2400 bytes)","evidence_quote":"one contiguous exact excerpt supporting the observation AND evaluative reasoning (up to 1600 bytes); no stitching, paraphrase, added quotation marks or ellipses"}]}. At most 6 entries. The observation and argument are mandatory. The observation must identify what the music does, not merely restate praise, criticism, ambition or a score. The argument may equal the source excerpt if that excerpt itself supplies the full causal musical case; do not paraphrase just to make fields different. The argument is mandatory: preserve the critic's actual evaluative ARGUMENT, not just a verdict, score, title, adjective or compressed list of sound features. Retain enough specific context to explain the sonic mechanism or compositional observation and how it supports the judgment. Retain the strongest case, including SONGWRITING critique independently of production when actually present; do not soften a fundamental objection into a minor production quibble. Source scores are not musical evidence. Boldness, ambition or a clear vision alone are not source-grounded reasons for praise; apply the same requirement to negative judgments. If the source provides no actual musical reasons, omit it; never fabricate details to fill argument or quote fields. A source need not contain both praise and criticism: leave the absent polarity empty, without forced balance. If it contains both, preserve both arguments and their polarity, scope and attribution without averaging them away. Do not claim independent listening. Preserve opposing judgments separately with attribution, never invent consensus. Do not manufacture negative criticism from descriptions of distortion, abrasive timbre, chaos, disintegration or menace: these may be praised musical effects. Put a passage into criticism only if the author explicitly expresses a negative judgment; do not turn descriptive metaphors into complaints. Never relabel criticism of a different album/year as criticism of this release. At least one of praise/criticism must be substantive and contain concrete musical observations: rhythm, bass, synth timbre, melody, hooks, vocals, arrangement or musical structure. General acclaim such as top of his game, expanding the vocabulary, a new direction or release promises alone is NOT usable criticism. Summarize the actual musical details, not just the promotional verdict. The evidence excerpt must support those details. Prefer distinct editorial voices, including independent track-roundup critics; do not pad with repeated paraphrases of one page. Copy URLs from actual search citations, not memory. No usable criticism means {"sources":[]}, not an essay.`, typ, artist, title, year, researchScopeInstruction(typ))
 }
 func researchScopeInstruction(typ string) string {
 	if typ == "album" {
@@ -158,51 +161,99 @@ func albumCitationCoverage(rawURL, subject string, citations []researchCitation)
 	return false
 }
 
+// This checks the shape of evidence, not whether the model understood the source.
+// Titles and numeric verdicts cannot supply the minimum textual support. No genre,
+// sentiment or musical-vocabulary allowlist can establish semantic grounding.
+func researchObservationHasText(s spotifyCriticism, citations []researchCitation) bool {
+	normalize := func(text string) string {
+		return strings.Join(strings.Fields(strings.Map(func(r rune) rune {
+			if unicode.IsLetter(r) {
+				return unicode.ToLower(r)
+			}
+			return ' '
+		}, text)), " ")
+	}
+	quote := " " + normalize(s.Observation) + " "
+	titles := []string{s.Publication, s.Subject}
+	for _, c := range citations {
+		if c.URL == s.URL && c.Title != "" {
+			titles = append(titles, c.Title)
+		}
+	}
+	sort.Slice(titles, func(i, j int) bool { return len(normalize(titles[i])) > len(normalize(titles[j])) })
+	for _, title := range titles {
+		if title = normalize(title); title != "" {
+			quote = strings.ReplaceAll(quote, " "+title+" ", " ")
+		}
+	}
+	// Removing titles and numbers can leave only the label of a numeric verdict.
+	// These are field-label shapes, not a musical-vocabulary or sentiment test.
+	// Concise observations and languages without whitespace remain eligible.
+	switch strings.TrimSpace(quote) {
+	case "", "verdict", "final verdict", "score", "final score", "overall score", "rating", "overall rating":
+		return false
+	default:
+		return true
+	}
+}
+
 func parseSpotifyResearch(resp researchResponse, scope string, subjects []string) (spotifyResearch, error) {
-	var result spotifyResearch
+	// Decode the envelope strictly, but each source independently. A wrong JSON
+	// type or an unknown field in one source must not erase its valid siblings.
+	var envelope struct {
+		Sources []json.RawMessage `json:"sources"`
+	}
 	dec := json.NewDecoder(strings.NewReader(resp.Content))
 	dec.DisallowUnknownFields()
-	if err := dec.Decode(&result); err != nil {
+	if err := dec.Decode(&envelope); err != nil {
 		return spotifyResearch{}, err
 	}
 	if err := dec.Decode(new(any)); err != io.EOF {
 		return spotifyResearch{}, fmt.Errorf("trailing research content")
 	}
-	if result.Sources == nil || len(result.Sources) > maxResearchSources {
+	if envelope.Sources == nil || len(envelope.Sources) > maxResearchSources {
 		return spotifyResearch{}, fmt.Errorf("missing or excessive sources")
 	}
-	var fields struct {
-		Sources []map[string]json.RawMessage `json:"sources"`
-	}
-	if err := json.Unmarshal([]byte(resp.Content), &fields); err != nil {
-		return spotifyResearch{}, err
-	}
-	// Preserve scope conflicts even when a malformed sibling is later filtered.
-	// An invalid single entry must not accidentally legitimize album use of its URL.
+	// Preserve scope conflicts even when a sibling has missing fields, wrong
+	// field types or unknown keys. Extract these two declarations independently.
 	singleURLs := make(map[string]bool)
-	for _, entry := range result.Sources {
-		if entry.Scope == "single" {
-			singleURLs[entry.URL] = true
+	for _, raw := range envelope.Sources {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil {
+			continue
 		}
-	}
-	invalidEntries := false
-	for i, entry := range fields.Sources {
-		for _, key := range []string{"publication", "url", "subject", "scope", "coverage", "praise", "criticism", "evidence_quote"} {
-			value, ok := entry[key]
-			if !ok || string(value) == "null" {
-				result.Sources[i] = spotifyCriticism{}
-				invalidEntries = true
-				break
-			}
+		var entryScope, entryURL string
+		_ = json.Unmarshal(fields["scope"], &entryScope)
+		_ = json.Unmarshal(fields["url"], &entryURL)
+		if entryScope == "single" {
+			singleURLs[entryURL] = true
 		}
 	}
 	accepted := spotifyResearch{Sources: []spotifyCriticism{}}
-	for _, s := range result.Sources {
-		if s.Provenance != "" {
+	invalidEntries := false
+	for _, raw := range envelope.Sources {
+		var fields map[string]json.RawMessage
+		if json.Unmarshal(raw, &fields) != nil || fields == nil {
 			invalidEntries = true
 			continue
 		}
-		if strings.TrimSpace(s.Publication) == "" || s.Scope != scope || !containsResearchName(subjects, s.Subject) || len(strings.TrimSpace(s.EvidenceQuote)) < 16 || (len(strings.TrimSpace(s.Praise)) < 16 && len(strings.TrimSpace(s.Criticism)) < 16) {
+		valid := true
+		for _, key := range []string{"publication", "url", "subject", "scope", "coverage", "praise", "criticism", "argument", "observation", "evidence_quote"} {
+			value, ok := fields[key]
+			var field string
+			if !ok || bytes.Equal(bytes.TrimSpace(value), []byte("null")) || json.Unmarshal(value, &field) != nil {
+				valid = false
+				break
+			}
+		}
+		var s spotifyCriticism
+		entryDecoder := json.NewDecoder(bytes.NewReader(raw))
+		entryDecoder.DisallowUnknownFields()
+		if !valid || entryDecoder.Decode(&s) != nil || s.Provenance != "" {
+			invalidEntries = true
+			continue
+		}
+		if strings.TrimSpace(s.Publication) == "" || s.Scope != scope || !containsResearchName(subjects, s.Subject) || len(strings.TrimSpace(s.EvidenceQuote)) < 16 || len(strings.TrimSpace(s.Argument)) < 48 || (len(strings.TrimSpace(s.Praise)) < 16 && len(strings.TrimSpace(s.Criticism)) < 16) {
 			invalidEntries = true
 			continue
 		}
@@ -210,39 +261,40 @@ func parseSpotifyResearch(resp researchResponse, scope string, subjects []string
 			invalidEntries = true
 			continue
 		}
-		if scope == "album" {
-			if !albumCitationCoverage(s.URL, s.Subject, resp.Citations) {
-				invalidEntries = true
-				continue
-			}
-			if singleURLs[s.URL] {
-				invalidEntries = true
-				continue
-			}
+		if scope == "album" && (!albumCitationCoverage(s.URL, s.Subject, resp.Citations) || singleURLs[s.URL]) {
+			invalidEntries = true
+			continue
 		}
-		if len(s.Publication) > 200 || len(s.Subject) > 300 || len(s.Praise) > 1600 || len(s.Criticism) > 1600 || len(s.EvidenceQuote) > 500 {
+		if len(s.Publication) > 200 || len(s.Subject) > 300 || len(s.Praise) > 1600 || len(s.Criticism) > 1600 || len(s.Argument) > 2400 || len(s.EvidenceQuote) > 1600 || len(strings.TrimSpace(s.Observation)) < 16 || len(s.Observation) > 1000 || !strings.Contains(strings.Join(strings.Fields(s.EvidenceQuote), " "), strings.Join(strings.Fields(s.Observation), " ")) || !researchObservationHasText(s, resp.Citations) {
 			invalidEntries = true
 			continue
 		}
 		if _, err := criticismURL(s.URL); err != nil {
 			continue
 		}
+		cited, excerpt, quoteMatches := false, false, false
 		for _, citation := range resp.Citations {
 			if citation.URL != s.URL {
 				continue
 			}
-			s.Provenance = "provider_citation_only; musical judgment reported by research model, not independently verified"
+			cited = true
 			if citation.Content != "" {
-				// When excerpts are available, reject invented quotations rather than
-				// treating URL membership as evidence that the claim appears on the page.
-				if !strings.Contains(strings.Join(strings.Fields(citation.Content), " "), strings.Join(strings.Fields(s.EvidenceQuote), " ")) {
-					break
+				excerpt = true
+				// A source can have several cited passages. Any matching passage
+				// supports the quote; bare membership alone does not.
+				if strings.Contains(strings.Join(strings.Fields(citation.Content), " "), strings.Join(strings.Fields(s.EvidenceQuote), " ")) {
+					quoteMatches = true
 				}
-				s.Provenance = "provider_excerpt_contains_quote; interpretation not independently verified"
 			}
-			accepted.Sources = append(accepted.Sources, s)
-			break
 		}
+		if !cited || (excerpt && !quoteMatches) {
+			continue
+		}
+		s.Provenance = "provider_citation_only; musical judgment reported by research model, not independently verified"
+		if excerpt {
+			s.Provenance = "provider_excerpt_contains_quote; interpretation not independently verified"
+		}
+		accepted.Sources = append(accepted.Sources, s)
 	}
 	if len(accepted.Sources) == 0 && invalidEntries {
 		return spotifyResearch{}, fmt.Errorf("no valid criticism fields or subjects")
@@ -251,12 +303,16 @@ func parseSpotifyResearch(resp researchResponse, scope string, subjects []string
 }
 
 func researchSpotifyCriticism(ctx context.Context, search researchSearch, typ, artist, title, year string, album *SpotifyAlbum) spotifyResearch {
+	return researchSpotifyCriticismWithPassTimeout(ctx, search, typ, artist, title, year, album, 25*time.Second)
+}
+
+func researchSpotifyCriticismWithPassTimeout(ctx context.Context, search researchSearch, typ, artist, title, year string, album *SpotifyAlbum, passTimeout time.Duration) spotifyResearch {
 	result := spotifyResearch{Sources: []spotifyCriticism{}}
 	run := func(query, scope string, subjects []string) {
 		if ctx.Err() != nil {
 			return
 		}
-		passCtx, cancel := context.WithTimeout(ctx, 25*time.Second)
+		passCtx, cancel := context.WithTimeout(ctx, passTimeout)
 		defer cancel()
 		resp, err := search(passCtx, query)
 		if err != nil {
@@ -289,6 +345,9 @@ func fetchPerplexityGrounding(typ, artist, title, year string, album *SpotifyAlb
 }
 
 func fetchPerplexityGroundingContext(parent context.Context, typ, artist, title, year string, album *SpotifyAlbum) spotifyResearch {
+	if model := registry.Config.SpotifyResearchModel; model != "" && model != "perplexity/sonar" {
+		return fetchSpotifyCodexGroundingContext(parent, typ, artist, title, year, album)
+	}
 	if registry.Config.OpenrouterApiKey == "" {
 		return spotifyResearch{}
 	}
@@ -304,7 +363,7 @@ func fetchPerplexityGroundingContext(parent context.Context, typ, artist, title,
 }
 
 func requestSpotifyResearch(ctx context.Context, client *http.Client, key, query string) (researchResponse, error) {
-	payload, err := json.Marshal(openai.ChatCompletionRequest{Model: "perplexity/sonar", Messages: []openai.ChatCompletionMessage{{Role: openai.ChatMessageRoleUser, Content: query}}, Temperature: 0.2, MaxTokens: 2400})
+	payload, err := json.Marshal(openai.ChatCompletionRequest{Model: "perplexity/sonar", Messages: []openai.ChatCompletionMessage{{Role: openai.ChatMessageRoleUser, Content: query}}, Temperature: 0.2, MaxTokens: 4600})
 	if err != nil {
 		return researchResponse{}, err
 	}

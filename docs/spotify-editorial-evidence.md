@@ -1,8 +1,9 @@
 # Spotify editorial evidence and voice
 
-Review quality has three independent gates: useful attributed musical arguments,
-an author with character, and a blinded selector that checks verdict/score
-coherence. Word counts and provider success alone are not editorial acceptance.
+Review generation separates useful attributed source material, the author's own
+voice and a blinded selector that checks factual claims and verdict/score
+coherence. A short raw reaction can be complete: neither word counts nor polished
+musical exposition are publication prerequisites.
 
 ## Evidence contract
 
@@ -56,10 +57,15 @@ chooses the rating freely. The scale supplies verbal calibration, not fixed step
 or a target score. No release-specific rating ceilings belong in production.
 
 The judge selects an entire original candidate, not a rewritten or averaged
-review. It requires musical argument AND character, checks score/verdict
-coherence, and may reject the sole surviving candidate. A degraded single-author
-run is not a two-author comparison. Preserve every failed/rejected response and
-never replace its original rating after generation.
+review. It respects the installed voice, checks any factual claims and score/
+verdict coherence, and may reject the sole surviving candidate. It must not demand
+an essay, a developed musical argument, track examples, justification of taste,
+balanced praise, a conclusion, or minimum/maximum word counts. A fragmentary or
+vulgar reaction is eligible; a longer response is also eligible when the author
+has something to say. JSON shape, nonempty text and finite/null rating rules
+remain enforced. A degraded single-author run is not a two-author comparison.
+Preserve every failed/rejected response and never replace its original rating
+after generation.
 
 Release verification includes actual fresh research → authors → configured judge
 without publication, exact final prompt/config readback, and a distinct positive

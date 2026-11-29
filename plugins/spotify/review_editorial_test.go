@@ -5,9 +5,9 @@ import (
 	"testing"
 )
 
-func TestReviewJudgeRequiresCharacterArgumentAndScoreCoherence(t *testing.T) {
+func TestReviewJudgeAllowsUnstatedArgumentAndChecksScoreCoherence(t *testing.T) {
 	for _, rule := range []string{
-		"BOTH a substantive musical argument AND a recognizable individual character",
+		"A brief, blunt reaction can be a complete review",
 		"rating must express the same evaluative verdict",
 		"technical skill, ambition or experimentation is not automatically a musical virtue",
 		"a chain of interchangeable metaphors is not character",

@@ -25,6 +25,9 @@ const testOpus = "anthropic/claude-opus-5.5"
 const testGPT = "openai/gpt-6.1-sol"
 
 func ensembleBody(label string, words int) string {
+	if words <= 0 {
+		return ""
+	}
 	return label + " " + strings.Repeat("музыка ", words-1)
 }
 func ensembleResponse(body string, score any) openai.ChatCompletionResponse {
@@ -80,8 +83,8 @@ func TestSpotifyEnsembleSharedResearchParallelBlindExactSelection(t *testing.T) 
 			if len(prompts) != 2 || prompts[testOpus] != prompts[testGPT] {
 				t.Errorf("different writer prompts: %v", prompts)
 			}
-			if !strings.Contains(prompts[testOpus], "Installed voice") || !strings.Contains(prompts[testOpus], "Do not manufacture quotes") || !strings.Contains(prompts[testOpus], "150") {
-				t.Error("voice, safety or length contract lost")
+			if !strings.Contains(prompts[testOpus], "Installed voice") || !strings.Contains(prompts[testOpus], "Do not manufacture quotes") || !strings.Contains(prompts[testOpus], "Choose your own response length") {
+				t.Error("voice, safety or expressive freedom lost")
 			}
 			if model != testGPT {
 				t.Errorf("default judge = %s", model)
@@ -151,8 +154,8 @@ func TestSpotifyEnsembleFailurePolicy(t *testing.T) {
 		{"judge invalid JSON", "valid", "valid", `garbage`, testOpus, "judge_failed_fallback", false},
 		{"judge incomplete decision", "valid", "valid", `{"selected_id":null}`, testOpus, "judge_failed_fallback", false},
 		{"explicit rejection", "valid", "valid", `{"selected_id":null,"reason":"both invent facts","rejected_ids":["candidate_1","candidate_2"]}`, "", "judge_rejected_all", true},
-		{"all invalid", "short", "provider", "provider", "", "no_valid_candidates", true},
-		{"opus invalid fallback other", "short", "valid", "provider", testGPT, "judge_failed_fallback", false},
+		{"all invalid", "empty", "provider", "provider", "", "no_valid_candidates", true},
+		{"opus invalid fallback other", "empty", "valid", "provider", testGPT, "judge_failed_fallback", false},
 		{"gpt provider failure", "valid", "provider", `{"selected_id":"candidate_1","reason":"sound","rejected_ids":[]}`, testOpus, "judge_selected", false},
 		{"opus candidate timeout", "timeout", "valid", "provider", testGPT, "judge_failed_fallback", false},
 		{"judge timeout", "valid", "valid", "timeout", testOpus, "judge_failed_fallback", false},
@@ -176,8 +179,8 @@ func TestSpotifyEnsembleFailurePolicy(t *testing.T) {
 				case "timeout":
 					<-ctx.Done()
 					return openai.ChatCompletionResponse{}, ctx.Err()
-				case "short":
-					return ensembleResponse("short", 7), nil
+				case "empty":
+					return ensembleResponse("  ", 7), nil
 				case "valid":
 					return ensembleResponse(ensembleBody(model, 160), 7), nil
 				default:
@@ -266,7 +269,7 @@ func TestSpotifyEnsembleLengthAndTrackNull(t *testing.T) {
 		score     any
 		valid     bool
 	}{
-		{"149", "album", 149, 8, false}, {"150", "album", 150, 8, true}, {"200", "album", 200, 8, true}, {"201", "album", 201, 8, false},
+		{"empty", "album", 0, 8, false}, {"one word", "album", 1, 8, true}, {"149", "album", 149, 8, true}, {"150", "album", 150, 8, true}, {"200", "album", 200, 8, true}, {"201", "album", 201, 8, true}, {"long", "album", 1000, 8, true},
 		{"track null", "track", 170, nil, true}, {"track numeric", "track", 170, 8, false}, {"album null", "album", 170, nil, false}, {"overflow", "album", 170, json.Number("1e9999"), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

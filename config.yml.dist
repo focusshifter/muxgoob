@@ -84,7 +84,7 @@ spotify:
 
 # Gooby the Music Critic
 # https://api.telegra.ph/createAccount?short_name=foo&author_name=bar
-# Empty uses the versioned, character-preserving voice in
+# Without a DB override, empty uses the versioned, character-preserving voice in
 # plugins/spotify/default_review_prompt.txt. A custom template may use
 # {type}, {title}, {year}, {artist}, {grounding}; factual/output safeguards remain.
 spotify_review_prompt:
@@ -99,6 +99,13 @@ spotify_review_style: direct
 # Empty uses plugins/spotify/default_reaction_prompt.txt. Model/source data stay USER data.
 # spotify_review_prompt is used only by direct style, never as reaction instructions.
 spotify_reaction_prompt:
+# Optional trusted SYSTEM instructions; empty uses embedded defaults.
+spotify_assessment_prompt:
+spotify_review_judge_prompt:
+# All four text prompts hot-load from plugin_settings (plugin_name=spotify):
+# reaction_prompt, assessment_prompt, review_judge_prompt, review_prompt.
+# Precedence: nonblank chat DB -> global DB -> YAML -> embedded default.
+# One snapshot per generation; later DB edits apply next run without restart.
 # Independent research route: empty/perplexity/sonar retains OpenRouter Sonar.
 # For richer native search with provider source URLs, explicitly select e.g.
 # openai/gpt-6.1-sol:online (Codex auth, no provider fallback; max 100 seconds).

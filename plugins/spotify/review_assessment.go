@@ -29,6 +29,10 @@ type spotifyAssessmentBasis struct {
 }
 
 func buildSpotifyAssessmentRequest(model, typ, artist, title, year string, research spotifyResearch) openai.ChatCompletionRequest {
+	return buildSpotifyAssessmentRequestWithPrompt(model, typ, artist, title, year, research, defaultSpotifyAssessmentPrompt)
+}
+
+func buildSpotifyAssessmentRequestWithPrompt(model, typ, artist, title, year string, research spotifyResearch, assessmentPrompt string) openai.ChatCompletionRequest {
 	payload, _ := json.Marshal(struct {
 		Type     string          `json:"type"`
 		Artist   string          `json:"artist"`
@@ -44,7 +48,7 @@ func buildSpotifyAssessmentRequest(model, typ, artist, title, year string, resea
 	return openai.ChatCompletionRequest{
 		Model: model,
 		Messages: []openai.ChatCompletionMessage{
-			{Role: openai.ChatMessageRoleSystem, Content: defaultSpotifyAssessmentPrompt},
+			{Role: openai.ChatMessageRoleSystem, Content: nonblankSpotifyPrompt(assessmentPrompt, defaultSpotifyAssessmentPrompt)},
 			{Role: openai.ChatMessageRoleUser, Content: string(payload)},
 		},
 		ResponseFormat: &openai.ChatCompletionResponseFormat{Type: openai.ChatCompletionResponseFormatTypeJSONSchema, JSONSchema: &openai.ChatCompletionResponseFormatJSONSchema{Name: "spotify_review_assessment", Strict: true, Schema: schema}},

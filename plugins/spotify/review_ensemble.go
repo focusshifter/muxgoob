@@ -34,12 +34,15 @@ func spotifyReviewGeneratedModelID(configured, routed string) string {
 }
 
 type spotifyReviewEnsembleOptions struct {
-	Models         []string
-	JudgeModel     string
-	Timeout        time.Duration
-	AuditDir       string
-	Style          string
-	ReactionPrompt string
+	Models           []string
+	JudgeModel       string
+	Timeout          time.Duration
+	AuditDir         string
+	Style            string
+	ReactionPrompt   string
+	AssessmentPrompt string
+	JudgePrompt      string
+	ReviewPrompt     string
 }
 
 type spotifyReviewDependencies struct {
@@ -73,25 +76,26 @@ type spotifyAssessmentAudit struct {
 }
 
 type spotifyReviewAudit struct {
-	Style           string                   `json:"style,omitempty"`
-	Assessment      *spotifyAssessmentAudit  `json:"assessment,omitempty"`
-	Time            time.Time                `json:"time"`
-	Type            string                   `json:"type"`
-	Artist          string                   `json:"artist"`
-	Title           string                   `json:"title"`
-	Year            string                   `json:"year"`
-	PromptSHA256    string                   `json:"prompt_sha256"`
-	Grounding       string                   `json:"grounding"`
-	Candidates      []spotifyReviewCandidate `json:"candidates"`
-	JudgeModel      string                   `json:"judge_model"`
-	JudgeResponseID string                   `json:"judge_response_id,omitempty"`
-	JudgeRaw        string                   `json:"judge_raw_response,omitempty"`
-	JudgeFailure    string                   `json:"judge_failure,omitempty"`
-	RejectedIDs     []string                 `json:"rejected_ids,omitempty"`
-	Reason          string                   `json:"reason,omitempty"`
-	Decision        string                   `json:"decision"`
-	SelectedID      string                   `json:"selected_id,omitempty"`
-	SelectedModel   string                   `json:"selected_model,omitempty"`
+	Style             string                   `json:"style,omitempty"`
+	Assessment        *spotifyAssessmentAudit  `json:"assessment,omitempty"`
+	Time              time.Time                `json:"time"`
+	Type              string                   `json:"type"`
+	Artist            string                   `json:"artist"`
+	Title             string                   `json:"title"`
+	Year              string                   `json:"year"`
+	PromptSHA256      string                   `json:"prompt_sha256"`
+	Grounding         string                   `json:"grounding"`
+	Candidates        []spotifyReviewCandidate `json:"candidates"`
+	JudgeModel        string                   `json:"judge_model"`
+	JudgeResponseID   string                   `json:"judge_response_id,omitempty"`
+	JudgePromptSHA256 string                   `json:"judge_prompt_sha256,omitempty"`
+	JudgeRaw          string                   `json:"judge_raw_response,omitempty"`
+	JudgeFailure      string                   `json:"judge_failure,omitempty"`
+	RejectedIDs       []string                 `json:"rejected_ids,omitempty"`
+	Reason            string                   `json:"reason,omitempty"`
+	Decision          string                   `json:"decision"`
+	SelectedID        string                   `json:"selected_id,omitempty"`
+	SelectedModel     string                   `json:"selected_model,omitempty"`
 }
 
 func spotifyReviewOptions() spotifyReviewEnsembleOptions {
@@ -100,6 +104,7 @@ func spotifyReviewOptions() spotifyReviewEnsembleOptions {
 
 func spotifyReviewOptionsForChat(chatID *int64) spotifyReviewEnsembleOptions {
 	settings := GetReviewSettings(chatID)
+	prompts := spotifyReviewPromptsForChat(chatID)
 	var models []string
 	if settings.Mode == "ensemble" || registry.Config.SpotifyReviewStyle == "reaction" {
 		models = settings.Models
@@ -108,7 +113,7 @@ func spotifyReviewOptionsForChat(chatID *int64) spotifyReviewEnsembleOptions {
 	if registry.Config.SpotifyReviewTimeoutSeconds > 0 {
 		timeout = time.Duration(registry.Config.SpotifyReviewTimeoutSeconds) * time.Second
 	}
-	return spotifyReviewEnsembleOptions{Models: models, JudgeModel: settings.JudgeModel, Timeout: timeout, AuditDir: registry.Config.SpotifyReviewAuditDir, Style: registry.Config.SpotifyReviewStyle, ReactionPrompt: registry.Config.SpotifyReactionPrompt}
+	return spotifyReviewEnsembleOptions{Models: models, JudgeModel: settings.JudgeModel, Timeout: timeout, AuditDir: registry.Config.SpotifyReviewAuditDir, Style: registry.Config.SpotifyReviewStyle, ReactionPrompt: prompts.reaction, AssessmentPrompt: prompts.assessment, JudgePrompt: prompts.judge, ReviewPrompt: prompts.direct}
 }
 
 // Both new reviews and explicit regenerations use this single research/render path.
@@ -129,6 +134,8 @@ func generateSpotifyReview(ctx context.Context, chatID *int64, typ, artist, titl
 }
 
 func generateSpotifyReviewWithDeps(ctx context.Context, chatID *int64, typ, artist, title, year string, album *SpotifyAlbum, opts spotifyReviewEnsembleOptions, deps spotifyReviewDependencies) (review string, rating sql.NullFloat64, generatedBy string, err error) {
+	// Preserve callers constructing options directly; never reload prompts mid-run.
+	opts.ReviewPrompt = nonblankSpotifyPrompt(opts.ReviewPrompt, nonblankSpotifyPrompt(registry.Config.SpotifyReviewPrompt, defaultSpotifyReviewPrompt))
 	if opts.Style != "" && opts.Style != "direct" && opts.Style != "reaction" {
 		return "", sql.NullFloat64{}, "", fmt.Errorf("unsupported Spotify review style")
 	}
@@ -184,7 +191,7 @@ func generateSpotifyReviewWithDeps(ctx context.Context, chatID *int64, typ, arti
 		return "", sql.NullFloat64{}, "", fmt.Errorf("no usable criticism; not generating review")
 	}
 	grounding := spotifyReviewGrounding(research.render(), album)
-	prompt := buildSpotifyReviewPrompt(typ, artist, title, year, grounding)
+	prompt := buildSpotifyReviewPromptWithPrompt(typ, artist, title, year, grounding, opts.ReviewPrompt)
 	if !ensemble {
 		return deps.legacy(ctx, chatID, prompt, typ)
 	}
@@ -192,7 +199,7 @@ func generateSpotifyReviewWithDeps(ctx context.Context, chatID *int64, typ, arti
 	var assessment spotifyReviewAssessment
 	if reaction {
 		model := opts.Models[0]
-		req := buildSpotifyAssessmentRequest(model, typ, artist, title, year, research)
+		req := buildSpotifyAssessmentRequestWithPrompt(model, typ, artist, title, year, research, opts.AssessmentPrompt)
 		messages, _ := json.Marshal(req.Messages)
 		a.Assessment = &spotifyAssessmentAudit{Model: spotifyReviewGeneratedModelID(model, model), PromptSHA256: fmt.Sprintf("%x", sha256.Sum256(messages))}
 		resp, callErr := spotifyReviewCompletionWithTimeout(ctx, opts.Timeout, deps.complete, model, req)
@@ -316,7 +323,9 @@ func generateSpotifyReviewWithDeps(ctx context.Context, chatID *int64, typ, arti
 		a.Candidates[index].AnonymousID = id
 		offered[id] = index
 	}
-	judgeReq := buildSpotifyReviewJudgeRequest(a.JudgeModel, prompt, grounding, a.Candidates, order)
+	judgeReq := buildSpotifyReviewJudgeRequestWithPrompt(a.JudgeModel, prompt, grounding, a.Candidates, order, opts.JudgePrompt)
+	judgeMessages, _ := json.Marshal(judgeReq.Messages)
+	a.JudgePromptSHA256 = fmt.Sprintf("%x", sha256.Sum256(judgeMessages))
 	resp, judgeErr := spotifyReviewCompletionWithTimeout(ctx, opts.Timeout, deps.complete, a.JudgeModel, judgeReq)
 	a.JudgeResponseID = resp.ID
 	if len(resp.Choices) > 0 {
@@ -428,6 +437,10 @@ The candidate's rating must express the same evaluative verdict as its text. An 
 Return exactly one JSON object, without markdown: {"selected_id":"candidate_1","reason":"Why this candidate is best","rejected_ids":[]}. For all-reject use selected_id=null and rejected_ids containing every offered ID. Return only the structured decision: selected_id is an offered ID, or null if NONE is suitable for publication. reason explains the choice or rejection. rejected_ids lists candidates unsuitable for publication (all offered IDs when selected_id is null). Do not return a replacement text or rating.`
 
 func buildSpotifyReviewJudgeRequest(model, prompt, grounding string, candidates []spotifyReviewCandidate, order []int) openai.ChatCompletionRequest {
+	return buildSpotifyReviewJudgeRequestWithPrompt(model, prompt, grounding, candidates, order, spotifyReviewJudgeInstructions)
+}
+
+func buildSpotifyReviewJudgeRequestWithPrompt(model, prompt, grounding string, candidates []spotifyReviewCandidate, order []int, judgePrompt string) openai.ChatCompletionRequest {
 	type candidate struct {
 		ID          string   `json:"id"`
 		ReviewText  string   `json:"review_text"`
@@ -449,7 +462,7 @@ func buildSpotifyReviewJudgeRequest(model, prompt, grounding string, candidates 
 	}
 	data, _ := json.Marshal(input)
 	schema := json.RawMessage(`{"type":"object","additionalProperties":false,"properties":{"selected_id":{"type":["string","null"]},"reason":{"type":"string"},"rejected_ids":{"type":"array","items":{"type":"string"}}},"required":["selected_id","reason","rejected_ids"]}`)
-	return openai.ChatCompletionRequest{Model: model, Temperature: 0.2, Messages: []openai.ChatCompletionMessage{{Role: openai.ChatMessageRoleSystem, Content: spotifyReviewJudgeInstructions}, {Role: openai.ChatMessageRoleUser, Content: string(data)}}, ResponseFormat: &openai.ChatCompletionResponseFormat{Type: openai.ChatCompletionResponseFormatTypeJSONSchema, JSONSchema: &openai.ChatCompletionResponseFormatJSONSchema{Name: "spotify_review_judge", Strict: true, Schema: schema}}}
+	return openai.ChatCompletionRequest{Model: model, Temperature: 0.2, Messages: []openai.ChatCompletionMessage{{Role: openai.ChatMessageRoleSystem, Content: nonblankSpotifyPrompt(judgePrompt, spotifyReviewJudgeInstructions)}, {Role: openai.ChatMessageRoleUser, Content: string(data)}}, ResponseFormat: &openai.ChatCompletionResponseFormat{Type: openai.ChatCompletionResponseFormatTypeJSONSchema, JSONSchema: &openai.ChatCompletionResponseFormatJSONSchema{Name: "spotify_review_judge", Strict: true, Schema: schema}}}
 }
 
 type spotifyReviewJudgeDecision struct {

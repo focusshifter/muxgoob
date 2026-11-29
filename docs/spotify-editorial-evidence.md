@@ -78,8 +78,8 @@ values fail closed before research or generation rather than silently downgradin
    is disabled throughout this pipeline; existing gateway-internal upstream policies
    are unchanged. One deadline covers research through judge.
 
-The trusted reaction persona is `spotify_reaction_prompt`, or the embedded
-`plugins/spotify/default_reaction_prompt.txt` when absent. It is not a metadata
+The trusted reaction persona uses the settings below, falling back to embedded
+`plugins/spotify/default_reaction_prompt.txt`. It is not a metadata
 replacement template. Source/model-produced content remains JSON user data,
 never system instructions. The direct-style prompt is not reused in this mode.
 `!spotify status` identifies reaction mode and the extra shared-assessment model.
@@ -94,6 +94,35 @@ and audit even though they are not sent to the speakers. Concrete source
 observations remain available to the voices so freedom from essay structure does
 not become information starvation. This additional model
 call is a pipeline change; it is not honestly described as a prompt-only override.
+
+## Hot-loaded trusted prompt settings
+
+Use existing `plugin_settings` rows with `plugin_name='spotify'`:
+
+| DB key | YAML fallback | Purpose |
+| --- | --- | --- |
+| `reaction_prompt` | `spotify_reaction_prompt` | Reaction SYSTEM persona |
+| `assessment_prompt` | `spotify_assessment_prompt` | Private assessment SYSTEM instructions |
+| `review_judge_prompt` | `spotify_review_judge_prompt` | Selector SYSTEM instructions (both styles) |
+| `review_prompt` | `spotify_review_prompt` | Existing direct-style template |
+
+Precedence is nonblank chat DB row → nonblank global DB row (`chat_id IS NULL`)
+→ nonblank YAML → embedded default. Empty/whitespace-only text inherits from the
+next scope; nonblank text is preserved verbatim. Deleting a row also restores
+inheritance. A global lookup never uses a chat-specific row.
+
+All four prompts are resolved in one database read snapshot before research.
+The assessment, all authors and selector keep that snapshot throughout the run;
+DB edits apply on the **next generation**, without config reload, rebuild or
+restart. YAML changes still require config reload. Startup does not seed or
+overwrite prompt rows; no schema migration or chat admin command is needed.
+For a coordinated multi-prompt edit, write the rows in one transaction (replace
+global rows rather than inserting duplicate NULL-scope rows).
+
+These rows are trusted admin instructions, not source/model data. Keep them
+access-controlled; structured output schemas, reaction boundaries, validation,
+privacy/routing, deadlines and publication checks remain code-owned. Direct
+template substitutions and factual/output suffixes are unchanged.
 
 ## Author and selector
 

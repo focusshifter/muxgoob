@@ -74,7 +74,10 @@ func spotifyReviewGrounding(research string, album *SpotifyAlbum) string {
 }
 
 func buildSpotifyReviewPrompt(typ, artist, title, year, grounding string) string {
-	base := registry.Config.SpotifyReviewPrompt
+	return buildSpotifyReviewPromptWithPrompt(typ, artist, title, year, grounding, registry.Config.SpotifyReviewPrompt)
+}
+
+func buildSpotifyReviewPromptWithPrompt(typ, artist, title, year, grounding, base string) string {
 	if strings.TrimSpace(base) == "" {
 		base = defaultSpotifyReviewPrompt
 	}

@@ -362,7 +362,8 @@ func TestReplyPluginSuperuserCommandRequiresOwnerPrivateChatAndKnownTarget(t *te
 
 func TestMemoryAdminToolsExcludeNonMemorySideEffects(t *testing.T) {
 	allowed := map[string]bool{
-		"fetchUsers": true, "getUserFacts": true, "rememberChatLore": true,
+		"getVideoDetails": true,
+		"fetchUsers":      true, "getUserFacts": true, "rememberChatLore": true,
 		"searchMessages": true, "getChatHistoryBounds": true,
 		"rememberPersonFact": true, "rememberAppearance": true, "addPossiblePlan": true, "rememberDecision": true,
 		"listMemories": true, "searchMemories": true, "completePlan": true,

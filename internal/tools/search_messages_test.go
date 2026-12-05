@@ -7,8 +7,80 @@ import (
 	"testing"
 	"time"
 
+	"github.com/focusshifter/muxgoob/internal/videomedia"
 	"github.com/focusshifter/muxgoob/utils/testutils"
 )
+
+func TestSearchVideoEvidenceScopedBoundedOldestAndReferences(t *testing.T) {
+	db := testutils.SetupTestDB(t)
+	defer db.Close()
+	createToolTestTables(t, db)
+	if _, err := db.Exec(`CREATE TABLE media_items(chat_id INTEGER,message_id INTEGER,type TEXT,file_id TEXT,file_unique_id TEXT,duration INTEGER)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := videomedia.EnsureSchema(db); err != nil {
+		t.Fatal(err)
+	}
+	insertUser(t, db, 1, "alice", "", "")
+	a := videomedia.Analysis{Completed: true, Summary: strings.Repeat("к", 500), Duration: 10, Model: "test", PipelineVersion: "v1", TranscriptSegments: []videomedia.TranscriptSegment{{Start: 0, End: 1, Text: strings.Repeat("filler ", 1000) + "rarevideoevidence " + strings.Repeat("tail ", 1000)}}}
+	for _, chat := range []int64{100, 200} {
+		insertMessage(t, db, 7, chat, 1, 1000, "")
+		if _, err := db.Exec(`INSERT INTO media_items VALUES(?,7,'video','file','unique',10)`, chat); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := videomedia.NewStore(db).Save(context.Background(), videomedia.Occurrence{ChatID: 100, MessageID: 7, FileUniqueID: "unique"}, strings.Repeat("a", 64), a); err != nil {
+		t.Fatal(err)
+	}
+	insertMessage(t, db, 8, 100, 1, 2000, "rarevideoevidence in later text")
+	result, err := NewSearchMessagesTool(db, 100, 0).Execute(context.Background(), `{"query":"rarevideoevidence","sort":"oldest","limit":1}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got searchMessagesResult
+	if err = json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Count != 1 || got.Results[0].MessageID != 7 || got.Results[0].MediaRef != "getVideoDetails(message_id=7)" || !strings.Contains(got.Results[0].Text, "rarevideoevidence") || len([]rune(got.Results[0].Text)) > 650 {
+		t.Fatal(result)
+	}
+	if strings.Contains(result, "transcript_segments") || strings.Contains(result, "content_hash") || strings.Contains(result, "[image]") || strings.Contains(result, strings.Repeat("tail ", 100)) {
+		t.Fatal("artifact or image label leaked: " + result)
+	}
+	result, err = NewSearchMessagesTool(db, 200, 0).Execute(context.Background(), `{"query":"rarevideoevidence"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Count != 0 {
+		t.Fatal("same-ID different-chat leakage: " + result)
+	}
+	result, err = NewSearchMessagesTool(db, 100, 7).Execute(context.Background(), `{"query":"rarevideoevidence","sort":"oldest"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Count != 1 || got.Results[0].MessageID != 8 {
+		t.Fatal("exclude/reference failed: " + result)
+	}
+	if _, err = db.Exec(`UPDATE media_items SET file_unique_id='edited' WHERE chat_id=100 AND message_id=7`); err != nil {
+		t.Fatal(err)
+	}
+	result, err = NewSearchMessagesTool(db, 100, 0).Execute(context.Background(), `{"query":"rarevideoevidence","sort":"oldest"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal([]byte(result), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Count != 1 || got.Results[0].MessageID != 8 {
+		t.Fatal("edited stale artifact leaked: " + result)
+	}
+}
 
 func TestSearchMessagesToolReturnsRecentMatches(t *testing.T) {
 	db := testutils.SetupTestDB(t)

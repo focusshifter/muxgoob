@@ -14,6 +14,33 @@ import (
 // child entities/media. It is safe to call again for duplicate deliveries or
 // edited messages.
 func SaveIncomingMessage(ctx context.Context, db *sql.DB, message *telebot.Message) (bool, error) {
+	return saveMessage(ctx, db, message, false)
+}
+
+// SaveReferencedVideoMessage materializes an unseen video parent in the trusted
+// current chat. It never dispatches or recursively saves referenced messages.
+// The bool reports an insertion; known parents and non-video parents are skipped.
+func SaveReferencedVideoMessage(ctx context.Context, db *sql.DB, currentChatID int64, parent *telebot.Message) (bool, error) {
+	if parent == nil {
+		return false, nil
+	}
+	if currentChatID == 0 || parent.ID == 0 {
+		return false, errors.New("current chat and nonzero parent message ID are required")
+	}
+	if parent.Chat != nil && parent.Chat.ID != currentChatID {
+		return false, errors.New("referenced message belongs to another chat")
+	}
+	if parent.Video == nil && parent.VideoNote == nil {
+		return false, nil
+	}
+	message := *parent
+	if message.Chat == nil {
+		message.Chat = &telebot.Chat{ID: currentChatID}
+	}
+	return saveMessage(ctx, db, &message, true)
+}
+
+func saveMessage(ctx context.Context, db *sql.DB, message *telebot.Message, insertOnly bool) (bool, error) {
 	if db == nil {
 		return false, errors.New("database is not initialized")
 	}
@@ -41,24 +68,20 @@ func SaveIncomingMessage(ctx context.Context, db *sql.DB, message *telebot.Messa
 		users = append(users, entity.User)
 	}
 	for _, user := range users {
-		if err := upsertTelegramUser(ctx, tx, user); err != nil {
+		if err := upsertTelegramUser(ctx, tx, user, insertOnly); err != nil {
 			return false, err
 		}
 	}
-	if err := upsertTelegramChat(ctx, tx, message.Chat); err != nil {
+	if err := upsertTelegramChat(ctx, tx, message.Chat, insertOnly); err != nil {
 		return false, err
 	}
-	if err := upsertTelegramChat(ctx, tx, message.OriginalChat); err != nil {
+	if err := upsertTelegramChat(ctx, tx, message.OriginalChat, insertOnly); err != nil {
 		return false, err
 	}
 
-	messageResult, err := tx.ExecContext(ctx, `
-		INSERT INTO messages (
-			id, chat_id, sender_id, reply_to_message_id, forward_from_id,
-			forward_from_chat_id, forward_date, edit_date, media_group_id,
-			author_signature, unixtime, text, caption, data
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(id, chat_id) DO UPDATE SET
+	messageConflict := `DO NOTHING`
+	if !insertOnly {
+		messageConflict = `DO UPDATE SET
 			sender_id=excluded.sender_id,
 			reply_to_message_id=excluded.reply_to_message_id,
 			forward_from_id=excluded.forward_from_id,
@@ -71,7 +94,15 @@ func SaveIncomingMessage(ctx context.Context, db *sql.DB, message *telebot.Messa
 			text=excluded.text,
 			caption=excluded.caption,
 			data=excluded.data
-		WHERE messages.data <> excluded.data`,
+		WHERE messages.data <> excluded.data`
+	}
+	messageResult, err := tx.ExecContext(ctx, `
+		INSERT INTO messages (
+			id, chat_id, sender_id, reply_to_message_id, forward_from_id,
+			forward_from_chat_id, forward_date, edit_date, media_group_id,
+			author_signature, unixtime, text, caption, data
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id, chat_id) `+messageConflict,
 		message.ID, message.Chat.ID, senderID,
 		messageID(message.ReplyTo), userID(message.OriginalSender),
 		chatID(message.OriginalChat), message.OriginalUnixtime, message.LastEdit,
@@ -85,6 +116,10 @@ func SaveIncomingMessage(ctx context.Context, db *sql.DB, message *telebot.Messa
 		return false, fmt.Errorf("inspect message upsert: %w", err)
 	}
 	if changed == 0 {
+		if insertOnly {
+			// Roll back even reference metadata writes on a skipped parent.
+			return false, nil
+		}
 		if err := tx.Commit(); err != nil {
 			return false, fmt.Errorf("commit duplicate message transaction: %w", err)
 		}
@@ -121,13 +156,48 @@ func SaveIncomingMessage(ctx context.Context, db *sql.DB, message *telebot.Messa
 		}
 	}
 
+	if message.Video != nil {
+		video := message.Video
+		if err := insertVideoMedia(ctx, tx, message, "video", video.File, video.Width, video.Height, video.Duration, video.MIME, video.Thumbnail, video); err != nil {
+			return false, err
+		}
+	}
+	if message.VideoNote != nil {
+		note := message.VideoNote
+		// Telegram supplies the source diameter, independently of its thumbnail.
+		if err := insertVideoMedia(ctx, tx, message, "video_note", note.File, note.Length, note.Length, note.Duration, "", note.Thumbnail, note); err != nil {
+			return false, err
+		}
+	}
+
 	if err := tx.Commit(); err != nil {
 		return false, fmt.Errorf("commit message transaction: %w", err)
 	}
 	return true, nil
 }
 
-func upsertTelegramUser(ctx context.Context, tx *sql.Tx, user *telebot.User) error {
+func insertVideoMedia(ctx context.Context, tx *sql.Tx, message *telebot.Message, kind string, file telebot.File, width, height, duration int, mime string, thumb *telebot.Photo, media interface{}) error {
+	data, err := json.Marshal(media)
+	if err != nil {
+		return fmt.Errorf("marshal %s: %w", kind, err)
+	}
+	var thumbID string
+	if thumb != nil {
+		thumbID = thumb.FileID
+	}
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO media_items (
+			message_id, chat_id, type, file_id, file_unique_id, width, height,
+			duration, mime_type, file_size, thumb_file_id, data
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		message.ID, message.Chat.ID, kind, file.FileID, file.FileUniqueID,
+		width, height, duration, mime, file.FileSize, thumbID, string(data)); err != nil {
+		return fmt.Errorf("insert %s: %w", kind, err)
+	}
+	return nil
+}
+
+func upsertTelegramUser(ctx context.Context, tx *sql.Tx, user *telebot.User, insertOnly bool) error {
 	if user == nil {
 		return nil
 	}
@@ -135,13 +205,17 @@ func upsertTelegramUser(ctx context.Context, tx *sql.Tx, user *telebot.User) err
 	if err != nil {
 		return fmt.Errorf("marshal user %d: %w", user.ID, err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO users (id,username,first_name,last_name,data) VALUES (?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name,data=excluded.data`, user.ID, user.Username, user.FirstName, user.LastName, string(data)); err != nil {
+	conflict := `DO NOTHING`
+	if !insertOnly {
+		conflict = `DO UPDATE SET username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name,data=excluded.data`
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO users (id,username,first_name,last_name,data) VALUES (?,?,?,?,?) ON CONFLICT(id) `+conflict, user.ID, user.Username, user.FirstName, user.LastName, string(data)); err != nil {
 		return fmt.Errorf("upsert user %d: %w", user.ID, err)
 	}
 	return nil
 }
 
-func upsertTelegramChat(ctx context.Context, tx *sql.Tx, chat *telebot.Chat) error {
+func upsertTelegramChat(ctx context.Context, tx *sql.Tx, chat *telebot.Chat, insertOnly bool) error {
 	if chat == nil {
 		return nil
 	}
@@ -149,7 +223,11 @@ func upsertTelegramChat(ctx context.Context, tx *sql.Tx, chat *telebot.Chat) err
 	if err != nil {
 		return fmt.Errorf("marshal chat %d: %w", chat.ID, err)
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO chats (id,type,title,username,first_name,last_name,data) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET type=excluded.type,title=excluded.title,username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name,data=excluded.data`, chat.ID, chat.Type, chat.Title, chat.Username, chat.FirstName, chat.LastName, string(data)); err != nil {
+	conflict := `DO NOTHING`
+	if !insertOnly {
+		conflict = `DO UPDATE SET type=excluded.type,title=excluded.title,username=excluded.username,first_name=excluded.first_name,last_name=excluded.last_name,data=excluded.data`
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO chats (id,type,title,username,first_name,last_name,data) VALUES (?,?,?,?,?,?,?) ON CONFLICT(id) `+conflict, chat.ID, chat.Type, chat.Title, chat.Username, chat.FirstName, chat.LastName, string(data)); err != nil {
 		return fmt.Errorf("upsert chat %d: %w", chat.ID, err)
 	}
 	return nil

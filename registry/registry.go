@@ -102,6 +102,12 @@ type Configuration struct {
 	ImagePromptMode              string                 `yaml:"image_prompt_mode"`
 	ImageMetadataEnabled         *bool                  `yaml:"image_metadata_enabled"`
 	ImageMetadataMaxPerMinute    int                    `yaml:"image_metadata_max_per_minute"`
+	VideoAnalysisEnabled         bool                   `yaml:"video_analysis_enabled"`
+	VideoAnalysisModel           string                 `yaml:"video_analysis_model"`
+	VideoFFmpegPath              string                 `yaml:"video_ffmpeg_path"`
+	VideoFFprobePath             string                 `yaml:"video_ffprobe_path"`
+	VideoWhisperPath             string                 `yaml:"video_whisper_path"`
+	VideoWhisperModelPath        string                 `yaml:"video_whisper_model_path"`
 	SelfPromptConfig             SelfPromptConfig       `yaml:"selfprompt"`
 	SpotifyConfig                SpotifyConfig          `yaml:"spotify"`
 	SpotifyReviewPrompt          string                 `yaml:"spotify_review_prompt"`

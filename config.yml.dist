@@ -39,6 +39,18 @@ image_ai_size:
 image_prompt_provider: openai-codex
 image_prompt_model:
 image_prompt_mode: off
+# On-demand Telegram video/video-note analysis. No automatic analysis on receipt.
+# Frames -> Codex subscription only (no paid fallback); speech -> local whisper.cpp.
+# Enable only after provisioning ffmpeg, ffprobe, whisper-cli and multilingual weights.
+# Runtime overrides: reply.video_analysis_enabled and reply.video_analysis_model.
+video_analysis_enabled: false
+video_analysis_model: openai/gpt-6-luna
+video_ffmpeg_path: /usr/bin/ffmpeg
+video_ffprobe_path: /usr/bin/ffprobe
+video_whisper_path: /home/gooby/video-tools/whisper-cli
+video_whisper_model_path: /home/gooby/video-tools/ggml-base.bin
+# Hard initial budgets: 20 MiB, 120 seconds, <=16 sampled frames, one analysis at a time.
+# See docs/video-understanding.md for shared byte-cache and chat-scoped detail access.
 openai_api_key: no_key
 openrouter_api_key: no_key
 # OrcaRouter key for non-OpenAI models under the default Codex dispatcher.

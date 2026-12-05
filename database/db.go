@@ -11,6 +11,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 
 	chatmemory "github.com/focusshifter/muxgoob/internal/memory"
+	"github.com/focusshifter/muxgoob/internal/videomedia"
 )
 
 var DB *sql.DB
@@ -285,6 +286,9 @@ func Initialize() {
 	`)
 	if err != nil {
 		log.Fatal("[database] Failed to create tables:", err)
+	}
+	if err := videomedia.EnsureSchema(DB); err != nil {
+		log.Fatal("[database] Failed to create video analysis tables:", err)
 	}
 	if err := chatmemory.EnsureSchema(DB); err != nil {
 		log.Fatal("[database] Failed to create structured memory tables:", err)

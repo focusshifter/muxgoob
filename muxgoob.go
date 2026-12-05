@@ -68,8 +68,7 @@ func main() {
 		go d.Start(stormDb)
 	}
 
-	bot.Handle(telebot.OnText, handleIncomingMessage)
-	bot.Handle(telebot.OnPhoto, handleIncomingMessage)
+	registerIncomingMessageHandlers(bot)
 
 	signals := make(chan os.Signal, 1)
 	signal.Notify(signals, syscall.SIGINT, syscall.SIGTERM)
@@ -85,6 +84,29 @@ func main() {
 	defer cancel()
 	registry.Shutdown(shutdownCtx)
 	log.Printf("[muxgoob] Graceful shutdown complete")
+}
+
+type incomingMessageRegistrar interface {
+	Handle(interface{}, interface{})
+}
+
+func registerIncomingMessageHandlers(bot incomingMessageRegistrar) {
+	bot.Handle(telebot.OnText, handleIncomingMessage)
+	bot.Handle(telebot.OnPhoto, handleIncomingMessage)
+	bot.Handle(telebot.OnVideo, handleIncomingMessage)
+	bot.Handle(telebot.OnVideoNote, handleIncomingMessage)
+	bot.Handle(telebot.OnEdited, handleEditedMessage)
+}
+
+// Edits refresh persisted identities for in-flight stale-result checks without
+// starting another ordinary plugin/reply turn.
+func handleEditedMessage(message *telebot.Message) {
+	if message == nil || message.Chat == nil || message.Sender == nil || database.DB == nil {
+		return
+	}
+	if _, err := database.SaveIncomingMessage(context.Background(), database.DB, message); err != nil {
+		log.Printf("[muxgoob] Error ingesting edit chat=%d message=%d: %v", message.Chat.ID, message.ID, err)
+	}
 }
 
 func handleIncomingMessage(message *telebot.Message) {

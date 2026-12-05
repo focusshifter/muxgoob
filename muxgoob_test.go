@@ -78,11 +78,67 @@ func createIncomingMessageSchema(t *testing.T, db *sql.DB) {
 			width INTEGER,
 			height INTEGER,
 			file_size INTEGER,
+			duration INTEGER,
+			mime_type TEXT,
+			thumb_file_id TEXT,
 			data TEXT
 		);
 	`)
 	if err != nil {
 		t.Fatalf("create schema: %v", err)
+	}
+}
+
+func TestHandleIncomingVideoMessagesDispatchOncePerEdit(t *testing.T) {
+	for _, note := range []bool{false, true} {
+		kind := "video"
+		if note {
+			kind = "video_note"
+		}
+		t.Run(kind, func(t *testing.T) {
+			db := testutils.SetupTestDB(t)
+			defer db.Close()
+			createIncomingMessageSchema(t, db)
+			oldDB, oldPlugins := database.DB, registry.Plugins
+			database.DB = db
+			plugin := &recordingPlugin{processed: make(chan *telebot.Message, 3)}
+			registry.Plugins = map[string]registry.MuxPlugin{"recording": plugin}
+			defer func() { database.DB, registry.Plugins = oldDB, oldPlugins }()
+			message := &telebot.Message{ID: 43, Chat: &telebot.Chat{ID: 123}, Sender: &telebot.User{ID: 7}, Unixtime: 100}
+			file := telebot.File{FileID: "video-id", FileUniqueID: "stable-id"}
+			if note {
+				message.VideoNote = &telebot.VideoNote{File: file, Duration: 3}
+			} else {
+				message.Video = &telebot.Video{File: file, Width: 640, Height: 360, Duration: 3}
+			}
+			handleIncomingMessage(message)
+			select {
+			case <-plugin.processed:
+			case <-time.After(time.Second):
+				t.Fatal("video not dispatched")
+			}
+			handleIncomingMessage(message)
+			message.LastEdit = 200
+			message.Caption = "edited caption"
+			handleIncomingMessage(message)
+			select {
+			case <-plugin.processed:
+			case <-time.After(time.Second):
+				t.Fatal("video edit not dispatched")
+			}
+			select {
+			case <-plugin.processed:
+				t.Fatal("duplicate video was dispatched")
+			case <-time.After(30 * time.Millisecond):
+			}
+			var count int
+			if err := db.QueryRow(`SELECT COUNT(*) FROM media_items WHERE type=? AND file_unique_id=?`, kind, "stable-id").Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if count != 1 {
+				t.Fatalf("expected replaced video media, got %d", count)
+			}
+		})
 	}
 }
 

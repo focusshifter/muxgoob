@@ -135,6 +135,9 @@ type Voice struct {
 type VideoNote struct {
 	File
 
+	// Diameter in pixels as supplied by Telegram (not thumbnail dimensions).
+	Length int `json:"length"`
+
 	// Duration of the recording in seconds as defined by sender.
 	Duration int `json:"duration"`
 

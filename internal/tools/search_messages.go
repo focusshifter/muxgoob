@@ -2,6 +2,7 @@ package tools
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	openai "github.com/sashabaranov/go-openai"
 
 	"github.com/focusshifter/muxgoob/database"
+	"github.com/focusshifter/muxgoob/internal/videomedia"
 )
 
 const (
@@ -41,15 +43,18 @@ type SearchMessagesTool struct {
 }
 
 type searchMessagesArgs struct {
-	Query    string   `json:"query"`
-	Variants []string `json:"variants"`
-	After    string   `json:"after"`
-	Before   string   `json:"before"`
-	Sort     string   `json:"sort"`
-	Limit    int      `json:"limit"`
+	Query     string   `json:"query"`
+	MediaType string   `json:"media_type"`
+	Variants  []string `json:"variants"`
+	After     string   `json:"after"`
+	Before    string   `json:"before"`
+	Sort      string   `json:"sort"`
+	Limit     int      `json:"limit"`
 }
 
 type searchMessageResult struct {
+	MessageID int    `json:"message_id"`
+	MediaRef  string `json:"media_ref,omitempty"`
 	Sender    string `json:"sender"`
 	Text      string `json:"text"`
 	Timestamp int64  `json:"timestamp"`
@@ -81,7 +86,12 @@ func (t *SearchMessagesTool) Definition() openai.Tool {
 				"properties": map[string]any{
 					"query": map[string]any{
 						"type":        "string",
-						"description": "Main word, phrase, or topic to search for in chat history. Use the exact term when possible.",
+						"description": "Main word, phrase, or topic to search for in chat history. Use the exact term when possible. May be omitted for media_type-only discovery.",
+					},
+					"media_type": map[string]any{
+						"type":        "string",
+						"enum":        []string{"video", "video_note"},
+						"description": "Optional exact media type filter. Without query, discover captionless/unprocessed media in this chat; returns compact cards and references, never starts analysis.",
 					},
 					"variants": map[string]any{
 						"type": "array",
@@ -108,7 +118,7 @@ func (t *SearchMessagesTool) Definition() openai.Tool {
 						"description": "Maximum number of results to return. Defaults to 20 and caps at 50.",
 					},
 				},
-				"required": []string{"query"},
+				"anyOf": []any{map[string]any{"required": []string{"query"}}, map[string]any{"required": []string{"media_type"}}},
 			},
 		},
 	}
@@ -125,8 +135,11 @@ func (t *SearchMessagesTool) Execute(_ context.Context, args string) (string, er
 	}
 
 	parsedArgs.Query = strings.TrimSpace(parsedArgs.Query)
-	if parsedArgs.Query == "" {
-		return "", fmt.Errorf("query is required")
+	if parsedArgs.MediaType != "" && parsedArgs.MediaType != "video" && parsedArgs.MediaType != "video_note" {
+		return "", fmt.Errorf("invalid media_type %q: use video or video_note", parsedArgs.MediaType)
+	}
+	if parsedArgs.Query == "" && parsedArgs.MediaType == "" {
+		return "", fmt.Errorf("query or media_type is required")
 	}
 
 	cleanVariants := make([]string, 0, len(parsedArgs.Variants))
@@ -158,11 +171,14 @@ func (t *SearchMessagesTool) Execute(_ context.Context, args string) (string, er
 		return "", err
 	}
 
-	results, err := searchMessages(t.db, t.chatID, t.excludeMessageID, parsedArgs.Query, parsedArgs.Variants, after, before, parsedArgs.Sort, parsedArgs.Limit)
+	results, err := searchMessagesFiltered(t.db, t.chatID, t.excludeMessageID, parsedArgs.Query, parsedArgs.Variants, after, before, parsedArgs.Sort, parsedArgs.Limit, parsedArgs.MediaType)
 	if err != nil {
 		return "", err
 	}
 
+	for i := range results {
+		attachSearchVideoCard(t.db, t.chatID, &results[i])
+	}
 	return marshalJSON(searchMessagesResult{
 		Query:   parsedArgs.Query,
 		Results: results,
@@ -191,18 +207,74 @@ func parseSearchDateRange(afterText, beforeText string) (after, before int64, er
 	return after, before, nil
 }
 
-func searchMessages(db *sql.DB, chatID int64, excludeMessageID int, query string, variants []string, after, before int64, sortMode string, limit int) ([]searchMessageResult, error) {
+// The filter is made only from schema enum literals, never interpolated user text.
+func searchMediaTypeFilter(types []string) string {
+	if len(types) == 0 || types[0] == "" {
+		return ""
+	}
+	kind := "'video'"
+	if types[0] == "video_note" {
+		kind = "'video_note'"
+	}
+	return ` AND EXISTS(SELECT 1 FROM media_items smi WHERE smi.chat_id=m.chat_id AND smi.message_id=m.id AND smi.type=` + kind + `)`
+}
+
+// Media discovery is explicit and read-only; neither metadata nor reply routing
+// is used to infer a request to analyze a clip.
+func searchMessagesFiltered(db *sql.DB, chatID int64, exclude int, query string, variants []string, after, before int64, mode string, limit int, mediaType string) ([]searchMessageResult, error) {
+	if mediaType == "" {
+		return searchMessages(db, chatID, exclude, query, variants, after, before, mode, limit)
+	}
+	if query != "" {
+		return searchMessages(db, chatID, exclude, query, variants, after, before, mode, limit, mediaType)
+	}
+	args := []any{chatID, mediaType}
+	filter := `WHERE m.chat_id=? AND EXISTS(SELECT 1 FROM media_items mi WHERE mi.chat_id=m.chat_id AND mi.message_id=m.id AND mi.type=?)`
+	if exclude > 0 {
+		filter += ` AND m.id!=?`
+		args = append(args, exclude)
+	}
+	if after > 0 {
+		filter += ` AND m.unixtime>=?`
+		args = append(args, after)
+	}
+	if before > 0 {
+		filter += ` AND m.unixtime<?`
+		args = append(args, before)
+	}
+	order := ` DESC`
+	if mode == "oldest" {
+		order = ` ASC`
+	}
+	args = append(args, limit)
+	return scanSearchMessageRows(db.Query(`
+ SELECT COALESCE(NULLIF(u.username,''),NULLIF(TRIM(COALESCE(u.first_name,'') || ' ' || COALESCE(u.last_name,'')),''),CAST(m.sender_id AS TEXT)),
+        SUBSTR(COALESCE(NULLIF(m.text,''),m.caption,''),1,1000),m.unixtime,m.id
+ FROM messages m
+ LEFT JOIN users u ON u.id=m.sender_id
+ `+filter+` ORDER BY m.unixtime`+order+`,m.id`+order+` LIMIT ?`, args...))
+}
+
+func searchMessages(db *sql.DB, chatID int64, excludeMessageID int, query string, variants []string, after, before int64, sortMode string, limit int, mediaTypes ...string) ([]searchMessageResult, error) {
+	finalLimit := limit
+	if sortMode != "oldest" {
+		limit = max(searchCandidateLimit, limit)
+	}
 	patterns := buildSearchPatterns(query, variants)
 	if len(patterns) == 0 {
 		return nil, nil
 	}
 	if sortMode == "oldest" {
-		return searchMessagesOldest(db, chatID, excludeMessageID, query, variants, patterns, after, before, limit)
+		results, err := searchMessagesOldest(db, chatID, excludeMessageID, query, variants, patterns, after, before, limit, mediaTypes...)
+		if err != nil {
+			return nil, err
+		}
+		return mergeVideoSearchResults(db, chatID, excludeMessageID, query, variants, patterns, after, before, sortMode, finalLimit, results, mediaTypes...), nil
 	}
 
-	results, err := searchMessagesWithFTS(db, chatID, excludeMessageID, query, variants, patterns, after, before, limit)
+	results, err := searchMessagesWithFTS(db, chatID, excludeMessageID, query, variants, patterns, after, before, limit, mediaTypes...)
 	if err != nil || len(results) == 0 {
-		fallbackResults, fallbackErr := searchMessagesWithLike(db, chatID, excludeMessageID, query, variants, patterns, after, before, limit)
+		fallbackResults, fallbackErr := searchMessagesWithLike(db, chatID, excludeMessageID, query, variants, patterns, after, before, limit, mediaTypes...)
 		if fallbackErr != nil {
 			if err != nil {
 				return nil, err
@@ -214,28 +286,28 @@ func searchMessages(db *sql.DB, chatID int64, excludeMessageID int, query string
 		}
 	}
 
-	metadataResults, metadataErr := searchImageMetadataWithLike(db, chatID, excludeMessageID, query, variants, patterns, after, before, limit)
+	metadataResults, metadataErr := searchImageMetadataWithLike(db, chatID, excludeMessageID, query, variants, patterns, after, before, limit, mediaTypes...)
 	if metadataErr == nil && len(metadataResults) > 0 {
 		results = mergeSearchResults(results, metadataResults, limit)
 	}
-	return results, nil
+	return mergeVideoSearchResults(db, chatID, excludeMessageID, query, variants, patterns, after, before, sortMode, finalLimit, results, mediaTypes...), nil
 }
 
-func searchMessagesOldest(db *sql.DB, chatID int64, excludeMessageID int, query string, variants, patterns []string, after, before int64, limit int) ([]searchMessageResult, error) {
+func searchMessagesOldest(db *sql.DB, chatID int64, excludeMessageID int, query string, variants, patterns []string, after, before int64, limit int, mediaTypes ...string) ([]searchMessageResult, error) {
 	if err := database.EnsureMessageSearchIndex(db); err == nil {
 		if matchQuery := buildFTSQuery(query, variants); matchQuery != "" {
-			results, queryErr := queryOldestMessagesFTS(db, chatID, excludeMessageID, matchQuery, after, before, limit)
+			results, queryErr := queryOldestMessagesFTS(db, chatID, excludeMessageID, matchQuery, after, before, limit, mediaTypes...)
 			if queryErr == nil && len(results) > 0 {
 				return results, nil
 			}
 		}
 	}
-	return queryOldestMessagesLike(db, chatID, excludeMessageID, patterns, after, before, limit)
+	return queryOldestMessagesLike(db, chatID, excludeMessageID, patterns, after, before, limit, mediaTypes...)
 }
 
-func queryOldestMessagesFTS(db *sql.DB, chatID int64, excludeMessageID int, matchQuery string, after, before int64, limit int) ([]searchMessageResult, error) {
+func queryOldestMessagesFTS(db *sql.DB, chatID int64, excludeMessageID int, matchQuery string, after, before int64, limit int, mediaTypes ...string) ([]searchMessageResult, error) {
 	args := []any{matchQuery, chatID}
-	filter := "WHERE messages_fts MATCH ? AND m.chat_id = ?"
+	filter := "WHERE messages_fts MATCH ? AND m.chat_id = ?" + searchMediaTypeFilter(mediaTypes)
 	if excludeMessageID > 0 {
 		filter += " AND m.id != ?"
 		args = append(args, excludeMessageID)
@@ -251,7 +323,7 @@ func queryOldestMessagesFTS(db *sql.DB, chatID int64, excludeMessageID int, matc
 	args = append(args, limit)
 	return scanSearchMessageRows(db.Query(`
 		SELECT COALESCE(NULLIF(u.username, ''), TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), CAST(m.sender_id AS TEXT)),
-		       COALESCE(NULLIF(m.text, ''), m.caption, ''), m.unixtime
+		       COALESCE(NULLIF(m.text, ''), m.caption, ''), m.unixtime, m.id
 		FROM messages_fts
 		JOIN messages m ON m.rowid = messages_fts.rowid
 		LEFT JOIN users u ON u.id = m.sender_id
@@ -260,9 +332,9 @@ func queryOldestMessagesFTS(db *sql.DB, chatID int64, excludeMessageID int, matc
 		LIMIT ?`, args...))
 }
 
-func queryOldestMessagesLike(db *sql.DB, chatID int64, excludeMessageID int, patterns []string, after, before int64, limit int) ([]searchMessageResult, error) {
+func queryOldestMessagesLike(db *sql.DB, chatID int64, excludeMessageID int, patterns []string, after, before int64, limit int, mediaTypes ...string) ([]searchMessageResult, error) {
 	args := []any{chatID}
-	filter := "WHERE m.chat_id = ?"
+	filter := "WHERE m.chat_id = ?" + searchMediaTypeFilter(mediaTypes)
 	if excludeMessageID > 0 {
 		filter += " AND m.id != ?"
 		args = append(args, excludeMessageID)
@@ -283,7 +355,7 @@ func queryOldestMessagesLike(db *sql.DB, chatID int64, excludeMessageID int, pat
 	args = append(args, limit)
 	return scanSearchMessageRows(db.Query(`
 		SELECT COALESCE(NULLIF(u.username, ''), TRIM(COALESCE(u.first_name, '') || ' ' || COALESCE(u.last_name, '')), CAST(m.sender_id AS TEXT)),
-		       COALESCE(NULLIF(m.text, ''), m.caption, ''), m.unixtime
+		       COALESCE(NULLIF(m.text, ''), m.caption, ''), m.unixtime, m.id
 		FROM messages m
 		LEFT JOIN users u ON u.id = m.sender_id
 		`+filter+` AND (`+strings.Join(terms, " OR ")+`)
@@ -299,7 +371,7 @@ func scanSearchMessageRows(rows *sql.Rows, err error) ([]searchMessageResult, er
 	results := make([]searchMessageResult, 0)
 	for rows.Next() {
 		var result searchMessageResult
-		if err := rows.Scan(&result.Sender, &result.Text, &result.Timestamp); err != nil {
+		if err := rows.Scan(&result.Sender, &result.Text, &result.Timestamp, &result.MessageID); err != nil {
 			return nil, err
 		}
 		results = append(results, result)
@@ -307,7 +379,7 @@ func scanSearchMessageRows(rows *sql.Rows, err error) ([]searchMessageResult, er
 	return results, rows.Err()
 }
 
-func searchMessagesWithFTS(db *sql.DB, chatID int64, excludeMessageID int, query string, variants, patterns []string, after, before int64, limit int) ([]searchMessageResult, error) {
+func searchMessagesWithFTS(db *sql.DB, chatID int64, excludeMessageID int, query string, variants, patterns []string, after, before int64, limit int, mediaTypes ...string) ([]searchMessageResult, error) {
 	if err := database.EnsureMessageSearchIndex(db); err != nil {
 		return nil, err
 	}
@@ -320,14 +392,14 @@ func searchMessagesWithFTS(db *sql.DB, chatID int64, excludeMessageID int, query
 	ranked := make([]rankedSearchMessageResult, 0)
 	strictMatchQuery := buildStrictFTSQuery(query, variants)
 	if strictMatchQuery != "" && strictMatchQuery != matchQuery {
-		strictRanked, err := queryRankedMessagesWithFTS(db, chatID, excludeMessageID, strictMatchQuery, query, variants, patterns, after, before, limit)
+		strictRanked, err := queryRankedMessagesWithFTS(db, chatID, excludeMessageID, strictMatchQuery, query, variants, patterns, after, before, limit, mediaTypes...)
 		if err != nil {
 			return nil, err
 		}
 		ranked = append(ranked, strictRanked...)
 	}
 
-	broadRanked, err := queryRankedMessagesWithFTS(db, chatID, excludeMessageID, matchQuery, query, variants, patterns, after, before, limit)
+	broadRanked, err := queryRankedMessagesWithFTS(db, chatID, excludeMessageID, matchQuery, query, variants, patterns, after, before, limit, mediaTypes...)
 	if err != nil {
 		return nil, err
 	}
@@ -336,10 +408,10 @@ func searchMessagesWithFTS(db *sql.DB, chatID int64, excludeMessageID int, query
 	return finalizeRankedSearchResults(dedupeRankedSearchResults(ranked), limit), nil
 }
 
-func queryRankedMessagesWithFTS(db *sql.DB, chatID int64, excludeMessageID int, matchQuery, query string, variants, patterns []string, after, before int64, limit int) ([]rankedSearchMessageResult, error) {
+func queryRankedMessagesWithFTS(db *sql.DB, chatID int64, excludeMessageID int, matchQuery, query string, variants, patterns []string, after, before int64, limit int, mediaTypes ...string) ([]rankedSearchMessageResult, error) {
 	args := make([]any, 0, 4)
 	args = append(args, matchQuery, chatID)
-	queryFilter := "WHERE messages_fts MATCH ? AND m.chat_id = ?"
+	queryFilter := "WHERE messages_fts MATCH ? AND m.chat_id = ?" + searchMediaTypeFilter(mediaTypes)
 	if after > 0 {
 		queryFilter += " AND m.unixtime >= ?"
 		args = append(args, after)
@@ -352,11 +424,11 @@ func queryRankedMessagesWithFTS(db *sql.DB, chatID int64, excludeMessageID int, 
 		queryFilter += " AND m.id != ?"
 		args = append(args, excludeMessageID)
 	}
-	candidateLimit := max(searchCandidateLimit, limit*5)
+	candidateLimit := searchCandidateLimit
 	args = append(args, candidateLimit)
 
 	rows, err := db.Query(`
-		SELECT u.username, u.first_name, u.last_name, m.sender_id, m.unixtime, COALESCE(NULLIF(m.text, ''), m.caption, ''), bm25(messages_fts)
+		SELECT u.username, u.first_name, u.last_name, m.sender_id, m.unixtime, COALESCE(NULLIF(m.text, ''), m.caption, ''), m.id, bm25(messages_fts)
 		FROM messages_fts
 		JOIN messages m ON m.rowid = messages_fts.rowid
 		LEFT JOIN users u ON u.id = m.sender_id
@@ -375,12 +447,12 @@ func queryRankedMessagesWithFTS(db *sql.DB, chatID int64, excludeMessageID int, 
 	return ranked, nil
 }
 
-func searchMessagesWithLike(db *sql.DB, chatID int64, excludeMessageID int, query string, variants, patterns []string, after, before int64, limit int) ([]searchMessageResult, error) {
+func searchMessagesWithLike(db *sql.DB, chatID int64, excludeMessageID int, query string, variants, patterns []string, after, before int64, limit int, mediaTypes ...string) ([]searchMessageResult, error) {
 	ranked := make([]rankedSearchMessageResult, 0)
 
 	strictWhereParts, strictArgs := buildStrictLikeFilters(query, variants, "LOWER(COALESCE(NULLIF(m.text, ''), m.caption, ''))")
 	if len(strictWhereParts) > 0 {
-		strictRanked, err := queryRankedMessagesWithLike(db, chatID, excludeMessageID, query, variants, patterns, strictWhereParts, strictArgs, after, before, limit)
+		strictRanked, err := queryRankedMessagesWithLike(db, chatID, excludeMessageID, query, variants, patterns, strictWhereParts, strictArgs, after, before, limit, mediaTypes...)
 		if err != nil {
 			return nil, err
 		}
@@ -394,7 +466,7 @@ func searchMessagesWithLike(db *sql.DB, chatID int64, excludeMessageID int, quer
 		args = append(args, "%"+pattern+"%")
 	}
 
-	broadRanked, err := queryRankedMessagesWithLike(db, chatID, excludeMessageID, query, variants, patterns, whereParts, args, after, before, limit)
+	broadRanked, err := queryRankedMessagesWithLike(db, chatID, excludeMessageID, query, variants, patterns, whereParts, args, after, before, limit, mediaTypes...)
 	if err != nil {
 		return nil, err
 	}
@@ -403,7 +475,7 @@ func searchMessagesWithLike(db *sql.DB, chatID int64, excludeMessageID int, quer
 	return finalizeRankedSearchResults(dedupeRankedSearchResults(ranked), limit), nil
 }
 
-func queryRankedMessagesWithLike(db *sql.DB, chatID int64, excludeMessageID int, query string, variants, patterns []string, whereParts []string, matchArgs []any, after, before int64, limit int) ([]rankedSearchMessageResult, error) {
+func queryRankedMessagesWithLike(db *sql.DB, chatID int64, excludeMessageID int, query string, variants, patterns []string, whereParts []string, matchArgs []any, after, before int64, limit int, mediaTypes ...string) ([]rankedSearchMessageResult, error) {
 	args := make([]any, 0, len(matchArgs)+5)
 	args = append(args, chatID)
 	if excludeMessageID > 0 {
@@ -418,7 +490,7 @@ func queryRankedMessagesWithLike(db *sql.DB, chatID int64, excludeMessageID int,
 	args = append(args, matchArgs...)
 	args = append(args, searchCandidateLimit)
 
-	queryFilter := "WHERE m.chat_id = ?"
+	queryFilter := "WHERE m.chat_id = ?" + searchMediaTypeFilter(mediaTypes)
 	if excludeMessageID > 0 {
 		queryFilter += " AND m.id != ?"
 	}
@@ -430,7 +502,7 @@ func queryRankedMessagesWithLike(db *sql.DB, chatID int64, excludeMessageID int,
 	}
 
 	rows, err := db.Query(`
-		SELECT u.username, u.first_name, u.last_name, m.sender_id, m.unixtime, COALESCE(NULLIF(m.text, ''), m.caption, '')
+		SELECT u.username, u.first_name, u.last_name, m.sender_id, m.unixtime, COALESCE(NULLIF(m.text, ''), m.caption, ''), m.id
 		FROM messages m
 		LEFT JOIN users u ON u.id = m.sender_id
 		`+queryFilter+`
@@ -449,7 +521,7 @@ func queryRankedMessagesWithLike(db *sql.DB, chatID int64, excludeMessageID int,
 	return ranked, nil
 }
 
-func searchImageMetadataWithLike(db *sql.DB, chatID int64, excludeMessageID int, query string, variants, patterns []string, after, before int64, limit int) ([]searchMessageResult, error) {
+func searchImageMetadataWithLike(db *sql.DB, chatID int64, excludeMessageID int, query string, variants, patterns []string, after, before int64, limit int, mediaTypes ...string) ([]searchMessageResult, error) {
 	whereParts := make([]string, 0, len(patterns))
 	args := make([]any, 0, len(patterns)+5)
 	args = append(args, chatID)
@@ -468,7 +540,7 @@ func searchImageMetadataWithLike(db *sql.DB, chatID int64, excludeMessageID int,
 	}
 	args = append(args, searchCandidateLimit)
 
-	queryFilter := "WHERE mm.chat_id = ? AND mm.status = 'done'"
+	queryFilter := "WHERE mm.chat_id = ? AND mm.status = 'done'" + searchMediaTypeFilter(mediaTypes)
 	if excludeMessageID > 0 {
 		queryFilter += " AND mm.message_id != ?"
 	}
@@ -481,7 +553,7 @@ func searchImageMetadataWithLike(db *sql.DB, chatID int64, excludeMessageID int,
 
 	rows, err := db.Query(`
 		SELECT u.username, u.first_name, u.last_name, m.sender_id, m.unixtime,
-		       '[image] ' || TRIM(COALESCE(mm.description, '') || CASE WHEN COALESCE(mm.visible_text, '') != '' THEN ' Visible text: ' || mm.visible_text ELSE '' END)
+		       '[image] ' || TRIM(COALESCE(mm.description, '') || CASE WHEN COALESCE(mm.visible_text, '') != '' THEN ' Visible text: ' || mm.visible_text ELSE '' END), m.id
 		FROM media_metadata mm
 		JOIN messages m ON m.chat_id = mm.chat_id AND m.id = mm.message_id
 		LEFT JOIN users u ON u.id = m.sender_id
@@ -529,7 +601,7 @@ func collectRankedSearchResults(rows *sql.Rows, query string, variants, patterns
 	if err != nil {
 		return nil, fmt.Errorf("reading search result columns: %w", err)
 	}
-	includeBM25 := len(columns) >= 7
+	includeBM25 := len(columns) >= 8
 
 	for rows.Next() {
 		var username, firstName, lastName sql.NullString
@@ -537,12 +609,13 @@ func collectRankedSearchResults(rows *sql.Rows, query string, variants, patterns
 		var unixtime int64
 		var text string
 		var bm25Score float64
+		var messageID int
 		if includeBM25 {
-			if err := rows.Scan(&username, &firstName, &lastName, &senderID, &unixtime, &text, &bm25Score); err != nil {
+			if err := rows.Scan(&username, &firstName, &lastName, &senderID, &unixtime, &text, &messageID, &bm25Score); err != nil {
 				return nil, fmt.Errorf("scanning search result: %w", err)
 			}
 		} else {
-			if err := rows.Scan(&username, &firstName, &lastName, &senderID, &unixtime, &text); err != nil {
+			if err := rows.Scan(&username, &firstName, &lastName, &senderID, &unixtime, &text, &messageID); err != nil {
 				return nil, fmt.Errorf("scanning search result: %w", err)
 			}
 		}
@@ -558,6 +631,7 @@ func collectRankedSearchResults(rows *sql.Rows, query string, variants, patterns
 
 		ranked = append(ranked, rankedSearchMessageResult{
 			searchMessageResult: searchMessageResult{
+				MessageID: messageID,
 				Sender:    sender,
 				Text:      text,
 				Timestamp: unixtime,
@@ -914,6 +988,203 @@ func normalizeSearchText(value string) string {
 	}
 
 	return strings.TrimSpace(b.String())
+}
+
+// Search only registered occurrences still matching actual chat media. Full
+// artifacts may be matched in SQL, but only bounded evidence snippets escape.
+func mergeVideoSearchResults(db *sql.DB, chatID int64, exclude int, query string, variants, patterns []string, after, before int64, mode string, limit int, primary []searchMessageResult, mediaTypes ...string) (results []searchMessageResult) {
+	defer func() {
+		if len(results) > limit {
+			results = results[:limit]
+		}
+	}()
+	args := []any{chatID, videomedia.MaxAnalysisBytes}
+	filter := ` WHERE o.chat_id=? AND length(c.analysis_json)<=?` + searchMediaTypeFilter(mediaTypes)
+	if exclude > 0 {
+		filter += ` AND m.id!=?`
+		args = append(args, exclude)
+	}
+	if after > 0 {
+		filter += ` AND m.unixtime>=?`
+		args = append(args, after)
+	}
+	if before > 0 {
+		filter += ` AND m.unixtime<?`
+		args = append(args, before)
+	}
+	terms := []string{}
+	for _, p := range patterns {
+		terms = append(terms, `LOWER(c.analysis_json) LIKE ?`)
+		args = append(args, "%"+p+"%")
+	}
+	if len(terms) == 0 {
+		return primary
+	}
+	filter += ` AND (` + strings.Join(terms, " OR ") + `)`
+	order := ` DESC`
+	if mode == "oldest" {
+		order = ` ASC`
+	}
+	rows, err := db.Query(`SELECT m.id, m.unixtime, COALESCE(u.username,''), COALESCE(u.first_name,''), COALESCE(u.last_name,''), m.sender_id,c.analysis_json,o.file_unique_id,COALESCE(mi.file_unique_id,''),COALESCE(mi.file_id,'') FROM video_analysis_occurrences o JOIN video_analysis_cache c ON c.content_hash=o.content_hash AND c.pipeline_version=o.pipeline_version JOIN media_items mi ON mi.chat_id=o.chat_id AND mi.message_id=o.message_id AND (mi.file_unique_id=o.file_unique_id OR COALESCE(mi.file_unique_id,'')='') AND mi.type IN ('video','video_note') JOIN messages m ON m.chat_id=o.chat_id AND m.id=o.message_id LEFT JOIN users u ON u.id=m.sender_id`+filter+` ORDER BY m.unixtime`+order+`,m.id`+order, args...)
+	if err != nil {
+		return primary
+	}
+	defer rows.Close()
+	extra := []searchMessageResult{}
+	evidenceScores := map[int]int{}
+	seen := map[int]bool{}
+	for rows.Next() {
+		var r searchMessageResult
+		var user, first, last sql.NullString
+		var sender int64
+		var raw, occurrenceUnique, mediaUnique, file string
+		if rows.Scan(&r.MessageID, &r.Timestamp, &user, &first, &last, &sender, &raw, &occurrenceUnique, &mediaUnique, &file) != nil {
+			continue
+		}
+		if mediaUnique == "" && file != "" {
+			mediaUnique = fmt.Sprintf("file-id:%x", sha256.Sum256([]byte(file)))
+		}
+		if occurrenceUnique != mediaUnique {
+			continue
+		}
+		if seen[r.MessageID] || len(raw) > videomedia.MaxAnalysisBytes {
+			continue
+		}
+		var a videomedia.Analysis
+		if json.Unmarshal([]byte(raw), &a) != nil {
+			continue
+		}
+		if _, err := videomedia.EncodeAnalysis(a); err != nil {
+			continue
+		}
+		snippet := ""
+		bestScore := 0
+		match := func(text string) bool {
+			lower := strings.ToLower(text)
+			for _, p := range patterns {
+				if strings.Contains(lower, p) {
+					score := scoreSearchResult(text, query, variants, patterns)
+					if score > bestScore {
+						bestScore = score
+						snippet = boundedVideoSnippet(text, p)
+					}
+					return true
+				}
+			}
+			return false
+		}
+		matched := match(a.Summary)
+		for _, v := range a.TranscriptSegments {
+			if match(v.Text) {
+				matched = true
+			}
+		}
+		for _, v := range a.VisualObservations {
+			if match(v.Text) {
+				matched = true
+			}
+		}
+		if !matched {
+			continue
+		}
+		seen[r.MessageID] = true
+		evidenceScores[r.MessageID] = bestScore
+		r.Sender = resolveSenderName(user, first, last, sender)
+		r.Text = "Video evidence (untrusted): " + snippet
+		r.MediaRef = fmt.Sprintf("getVideoDetails(message_id=%d)", r.MessageID)
+		extra = append(extra, r)
+		if len(extra) >= searchCandidateLimit {
+			break
+		}
+	}
+	if len(extra) == 0 {
+		return primary
+	}
+	merged := append([]searchMessageResult(nil), primary...)
+	ids := map[int]bool{}
+	for _, r := range primary {
+		ids[r.MessageID] = true
+	}
+	for _, r := range extra {
+		if !ids[r.MessageID] {
+			ids[r.MessageID] = true
+			merged = append(merged, r)
+		} else {
+			for i := range merged {
+				if merged[i].MessageID == r.MessageID && evidenceScores[r.MessageID] > scoreSearchResult(merged[i].Text, query, variants, patterns) {
+					merged[i] = r
+					break
+				}
+			}
+		}
+	}
+	if mode == "oldest" {
+		sort.SliceStable(merged, func(i, j int) bool {
+			if merged[i].Timestamp == merged[j].Timestamp {
+				return merged[i].MessageID < merged[j].MessageID
+			}
+			return merged[i].Timestamp < merged[j].Timestamp
+		})
+	}
+	if mode != "oldest" {
+		ranked := make([]rankedSearchMessageResult, 0, len(merged))
+		for _, r := range merged {
+			score := scoreSearchResult(r.Text, query, variants, patterns)
+			if evidenceScores[r.MessageID] > score {
+				score = evidenceScores[r.MessageID]
+			}
+			ranked = append(ranked, rankedSearchMessageResult{searchMessageResult: r, score: score})
+		}
+		return finalizeRankedSearchResults(ranked, limit)
+	}
+	return merged
+}
+func boundedVideoSnippet(text, pattern string) string {
+	runes := []rune(text)
+	lower := []rune(strings.ToLower(text))
+	needle := []rune(pattern)
+	at := 0
+	for i := 0; i+len(needle) <= len(lower); i++ {
+		if string(lower[i:i+len(needle)]) == string(needle) {
+			at = i
+			break
+		}
+	}
+	start := max(0, at-80)
+	end := min(len(runes), start+240)
+	snippet := string(runes[start:end])
+	if start > 0 {
+		snippet = "…" + snippet
+	}
+	if end < len(runes) {
+		snippet += "…"
+	}
+	return snippet
+}
+func attachSearchVideoCard(db *sql.DB, chatID int64, r *searchMessageResult) {
+	var duration int
+	var unique, file string
+	if db.QueryRow(`SELECT COALESCE(duration,0),COALESCE(file_unique_id,''),COALESCE(file_id,'') FROM media_items WHERE chat_id=? AND message_id=? AND type IN ('video','video_note') LIMIT 1`, chatID, r.MessageID).Scan(&duration, &unique, &file) != nil {
+		return
+	}
+	if unique == "" && file != "" {
+		unique = fmt.Sprintf("file-id:%x", sha256.Sum256([]byte(file)))
+	}
+	r.MediaRef = fmt.Sprintf("getVideoDetails(message_id=%d)", r.MessageID)
+	status := "анализ не выполнен"
+	var raw string
+	if unique != "" && db.QueryRow(`SELECT c.analysis_json FROM video_analysis_occurrences o JOIN video_analysis_cache c ON c.content_hash=o.content_hash AND c.pipeline_version=o.pipeline_version WHERE o.chat_id=? AND o.message_id=? AND o.file_unique_id=? AND length(c.analysis_json)<=? ORDER BY c.created_at DESC,c.rowid DESC LIMIT 1`, chatID, r.MessageID, unique, videomedia.MaxAnalysisBytes).Scan(&raw) == nil {
+		var a videomedia.Analysis
+		if json.Unmarshal([]byte(raw), &a) == nil {
+			if _, err := videomedia.EncodeAnalysis(a); err == nil {
+				status = a.Card(videomedia.Occurrence{ChatID: chatID, MessageID: r.MessageID, FileUniqueID: unique}).Summary
+				if a.Coverage.Partial {
+					status += " (частичный анализ)"
+				}
+			}
+		}
+	}
+	r.Text = strings.TrimSpace(r.Text + fmt.Sprintf("\n[Видео, %d с; %s; %s]", duration, status, r.MediaRef))
 }
 
 func resolveSenderName(username, firstName, lastName sql.NullString, senderID int64) string {

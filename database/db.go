@@ -287,6 +287,9 @@ func Initialize() {
 	if err != nil {
 		log.Fatal("[database] Failed to create tables:", err)
 	}
+	if err := EnsureMediaMessageIndex(DB); err != nil {
+		log.Fatal("[database] Failed to create scoped media index:", err)
+	}
 	if err := videomedia.EnsureSchema(DB); err != nil {
 		log.Fatal("[database] Failed to create video analysis tables:", err)
 	}

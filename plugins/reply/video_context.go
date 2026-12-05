@@ -124,6 +124,10 @@ func appendVideoContext(text string, message *telebot.Message, chatID int64) str
 // videoReplyContext includes unseen immediate parents and stored ancestors,
 // inheriting only the authenticated current chat when Telegram omits Chat.
 func videoReplyContext(current *telebot.Message) string {
+	return videoReplyContextWithVideoCards(current, newRequestVideoCards(sqliteDb))
+}
+
+func videoReplyContextWithVideoCards(current *telebot.Message, cards *requestVideoCards) string {
 	if current == nil || current.Chat == nil {
 		return ""
 	}
@@ -141,7 +145,7 @@ func videoReplyContext(current *telebot.Message) string {
 				source = stored[0]
 			}
 		}
-		if card := videoContextCard(sqliteDb, current.Chat.ID, &source); card != "" {
+		if card := cards.card(current.Chat.ID, &source); card != "" {
 			lines = append(lines, card)
 		}
 		next = source.ReplyTo

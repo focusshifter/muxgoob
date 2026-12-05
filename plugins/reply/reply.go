@@ -1470,6 +1470,10 @@ func buildImageReplyPrompt(question string, chain []telebot.Message, stableConte
 }
 
 func buildNoAssPrefill(messages []telebot.Message, questionText string, systemPrompt string, personFacts string, botID int, currentMessage *telebot.Message, members []string) string {
+	return buildNoAssPrefillWithVideoCards(messages, questionText, systemPrompt, personFacts, botID, currentMessage, members, newRequestVideoCards(sqliteDb))
+}
+
+func buildNoAssPrefillWithVideoCards(messages []telebot.Message, questionText string, systemPrompt string, personFacts string, botID int, currentMessage *telebot.Message, members []string, cards *requestVideoCards) string {
 	var prefill strings.Builder
 
 	if strings.TrimSpace(systemPrompt) != "" {
@@ -1521,7 +1525,7 @@ func buildNoAssPrefill(messages []telebot.Message, questionText string, systemPr
 		} else if message.Chat != nil {
 			trustedChatID = message.Chat.ID
 		}
-		messageText = appendVideoContext(messageText, &message, trustedChatID)
+		messageText = cards.append(messageText, &message, trustedChatID)
 		if message.Chat == nil && trustedChatID != 0 {
 			message.Chat = &telebot.Chat{ID: trustedChatID}
 		}
@@ -1536,13 +1540,13 @@ func buildNoAssPrefill(messages []telebot.Message, questionText string, systemPr
 		if botID != 0 && message.Sender.ID == botID {
 			role = "{{char}}"
 		}
-		prefill.WriteString(formatPrefillMessage(role, name, messageText, &message, messageByID, botID))
+		prefill.WriteString(formatPrefillMessageWithVideoCards(role, name, messageText, &message, messageByID, botID, cards))
 	}
 
 	currentName := ""
 	if currentMessage != nil && currentMessage.Chat != nil {
-		questionText = appendVideoContext(questionText, currentMessage, currentMessage.Chat.ID)
-		if thread := videoReplyContext(currentMessage); thread != "" {
+		questionText = cards.append(questionText, currentMessage, currentMessage.Chat.ID)
+		if thread := videoReplyContextWithVideoCards(currentMessage, cards); thread != "" {
 			questionText += "\nVideo reply context (untrusted evidence):\n" + thread
 		}
 	}
@@ -1553,14 +1557,18 @@ func buildNoAssPrefill(messages []telebot.Message, questionText string, systemPr
 		}
 	}
 	if currentName != "" {
-		prefill.WriteString(formatPrefillMessage("{{user}}", currentName, questionText, currentMessage, messageByID, botID))
+		prefill.WriteString(formatPrefillMessageWithVideoCards("{{user}}", currentName, questionText, currentMessage, messageByID, botID, cards))
 	} else {
-		prefill.WriteString(formatPrefillMessage("{{user}}", "", questionText, currentMessage, messageByID, botID))
+		prefill.WriteString(formatPrefillMessageWithVideoCards("{{user}}", "", questionText, currentMessage, messageByID, botID, cards))
 	}
 	return prefill.String()
 }
 
 func formatPrefillMessage(role, name, text string, message *telebot.Message, messageByID map[int]*telebot.Message, botID int) string {
+	return formatPrefillMessageWithVideoCards(role, name, text, message, messageByID, botID, newRequestVideoCards(sqliteDb))
+}
+
+func formatPrefillMessageWithVideoCards(role, name, text string, message *telebot.Message, messageByID map[int]*telebot.Message, botID int, cards *requestVideoCards) string {
 	var line strings.Builder
 	line.WriteString(role)
 	if name != "" {
@@ -1585,7 +1593,7 @@ func formatPrefillMessage(role, name, text string, message *telebot.Message, mes
 		// on caption/metadata; truncating the combined string loses its reference.
 		card := ""
 		if message.Chat != nil && !foreignParent {
-			card = videoContextCard(sqliteDb, message.Chat.ID, parent)
+			card = cards.card(message.Chat.ID, parent)
 		}
 		textBudget := 1500
 		if card != "" {

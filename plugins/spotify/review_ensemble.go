@@ -134,6 +134,9 @@ func generateSpotifyReview(ctx context.Context, chatID *int64, typ, artist, titl
 }
 
 func generateSpotifyReviewWithDeps(ctx context.Context, chatID *int64, typ, artist, title, year string, album *SpotifyAlbum, opts spotifyReviewEnsembleOptions, deps spotifyReviewDependencies) (review string, rating sql.NullFloat64, generatedBy string, err error) {
+	if chatID != nil && !registry.ChatAllowed(ctx, *chatID) {
+		return "", sql.NullFloat64{}, "", registry.ErrChatNotAllowed
+	}
 	// Preserve callers constructing options directly; never reload prompts mid-run.
 	opts.ReviewPrompt = nonblankSpotifyPrompt(opts.ReviewPrompt, nonblankSpotifyPrompt(registry.Config.SpotifyReviewPrompt, defaultSpotifyReviewPrompt))
 	if opts.Style != "" && opts.Style != "direct" && opts.Style != "reaction" {
@@ -514,6 +517,9 @@ func parseSpotifyReviewJudgeDecision(raw string, offered map[string]int) (spotif
 // OrcaRouter receives opaque model IDs. Other ensemble models retain the existing
 // Codex/OpenRouter routes and :online stripping; all receive the same research.
 func completeSpotifyReviewModel(ctx context.Context, chatID *int64, configured string, req openai.ChatCompletionRequest) (openai.ChatCompletionResponse, error) {
+	if chatID != nil && !registry.ChatAllowed(ctx, *chatID) {
+		return openai.ChatCompletionResponse{}, registry.ErrChatNotAllowed
+	}
 	provider, model, err := aiprovider.Resolve(registry.GetAiProvider(chatID), configured)
 	if err != nil {
 		return openai.ChatCompletionResponse{}, err

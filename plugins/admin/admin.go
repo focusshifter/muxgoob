@@ -26,9 +26,15 @@ func init() {
 func (p *AdminPlugin) Start(config interface{}) {}
 
 func (p *AdminPlugin) Process(message *telebot.Message) {
+	if message == nil || message.Chat == nil || message.Sender == nil {
+		return
+	}
+	if parts := strings.Fields(message.Text); len(parts) > 0 && parts[0] == "!whitelist" {
+		p.handleWhitelist(message)
+		return
+	}
 	// Only process private messages from the owner
-	if message.Chat.Type != telebot.ChatPrivate ||
-		message.Sender.Username != registry.Config.OwnerUsername {
+	if !registry.IsPrivateOwnerMessage(message) {
 		return
 	}
 

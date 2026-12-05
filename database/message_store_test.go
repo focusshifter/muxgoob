@@ -48,7 +48,7 @@ func setupMessageStoreTestDB(t *testing.T) *sql.DB {
 		db.Close()
 		t.Fatal(err)
 	}
-	if err := videomedia.EnsureAnalysisJobs(db); err != nil {
+	if err := videomedia.EnsureSchema(db); err != nil {
 		db.Close()
 		t.Fatal(err)
 	}

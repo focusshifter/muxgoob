@@ -318,6 +318,9 @@ func saveChatPrompt(db *sql.DB, chatID int64, prompt string) (int, error) {
 }
 
 func aiTopicMatcher(ctx context.Context, chatID int64, bullets []string, topic string) ([]string, error) {
+	if !registry.ChatAllowed(ctx, chatID) {
+		return nil, registry.ErrChatNotAllowed
+	}
 	client, model := buildLightweightClient(chatID)
 	if client == nil {
 		return nil, fmt.Errorf("lightweight client is not configured")

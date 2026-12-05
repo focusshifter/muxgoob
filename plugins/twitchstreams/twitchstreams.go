@@ -1,6 +1,7 @@
 package twitchstreams
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -65,7 +66,7 @@ func checkAppAccessToken() {
 }
 
 func checkStreams(t time.Time) {
-	checkAppAccessToken()
+	// No polling or announcements on behalf of disallowed chats.
 
 	log.Printf("[twitchstreams] Checking streams")
 
@@ -75,6 +76,9 @@ func checkStreams(t time.Time) {
 	userLogins := make([]string, 0)
 	userMap := make(map[string]bool)
 	for _, config := range registry.Config.TwitchStreams {
+		if !registry.ChatAllowed(context.Background(), config.ChatID) {
+			continue
+		}
 		for _, username := range config.TwitchUsernames {
 			if !userMap[username] {
 				userMap[username] = true
@@ -83,6 +87,10 @@ func checkStreams(t time.Time) {
 		}
 	}
 
+	if len(userLogins) == 0 {
+		return
+	}
+	checkAppAccessToken()
 	streamResponse, err := twitchClient.GetStreams(&helix.StreamsParams{
 		UserLogins: userLogins,
 	})
@@ -160,6 +168,9 @@ func checkStreams(t time.Time) {
 
 		// Send to chats that are configured for this streamer
 		for _, config := range registry.Config.TwitchStreams {
+			if !registry.ChatAllowed(context.Background(), config.ChatID) {
+				continue
+			}
 			for _, username := range config.TwitchUsernames {
 				if strings.ToLower(username) == strings.ToLower(stream.UserName) {
 					chat := &telebot.Chat{ID: config.ChatID}

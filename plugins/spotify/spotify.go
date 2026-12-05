@@ -1,6 +1,7 @@
 package spotify
 
 import (
+	"context"
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
@@ -86,6 +87,9 @@ func (p *SpotifyPlugin) Start(_ interface{}) {
 }
 
 func (p *SpotifyPlugin) Process(message *telebot.Message) {
+	if message == nil || message.Chat == nil || !registry.ChatAllowed(context.Background(), message.Chat.ID) {
+		return
+	}
 	// The admin plugin owns review regeneration. Do not also treat its URL as
 	// a newly shared release and send a duplicate album/track preview.
 	parts := strings.Fields(message.Text)
@@ -164,6 +168,9 @@ func (p *SpotifyPlugin) isReviewEnabled(chatID *int64) bool {
 }
 
 func (p *SpotifyPlugin) processAlbum(message *telebot.Message, albumID string) {
+	if message == nil || message.Chat == nil || !registry.ChatAllowed(context.Background(), message.Chat.ID) {
+		return
+	}
 	// Ensure we have a valid access token
 	if err := p.EnsureAccessToken(); err != nil {
 		log.Printf("[spotify] Failed to get access token: %v", err)
@@ -263,6 +270,9 @@ func (p *SpotifyPlugin) processAlbum(message *telebot.Message, albumID string) {
 }
 
 func (p *SpotifyPlugin) processTrack(message *telebot.Message, trackID string) {
+	if message == nil || message.Chat == nil || !registry.ChatAllowed(context.Background(), message.Chat.ID) {
+		return
+	}
 	// Ensure we have a valid access token
 	if err := p.EnsureAccessToken(); err != nil {
 		log.Printf("[spotify] Failed to get access token: %v", err)

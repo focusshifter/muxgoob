@@ -1,10 +1,12 @@
 package reply
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/focusshifter/muxgoob/internal/fixupx"
 	"strings"
 
 	"github.com/focusshifter/muxgoob/internal/telegrammedia"
@@ -27,12 +29,27 @@ func videoContextCard(db *sql.DB, chatID int64, message *telebot.Message) string
 		unique, file, duration = message.VideoNote.FileUniqueID, message.VideoNote.FileID, message.VideoNote.Duration
 	}
 	hasPayload := telegrammedia.Video(message) != nil || message.VideoNote != nil
+	postURL := ""
+	if !hasPayload {
+		if links := fixupx.ExtractLinks(message); len(links) > 0 {
+			postURL = links[0]
+			file = videomedia.LinkFileID(postURL)
+			unique = videomedia.LinkUniqueID(postURL)
+			hasPayload = true
+		}
+	}
+
 	var storedUnique, storedFile string
 	var storedDuration int
 	if db != nil {
 		err := db.QueryRow(`SELECT COALESCE(file_unique_id,''), COALESCE(file_id,''), COALESCE(duration,0) FROM media_items WHERE chat_id=? AND message_id=? AND type IN ('video','video_note') LIMIT 1`, chatID, message.ID).Scan(&storedUnique, &storedFile, &storedDuration)
 		if err == nil && !hasPayload {
 			unique, file, duration = storedUnique, storedFile, storedDuration
+		}
+	}
+	if !hasPayload && strings.HasPrefix(file, "fixupx:") {
+		if p, e := videomedia.GetLinkPreview(context.Background(), db, chatID, message.ID); e == nil && videomedia.LinkFileID(p.PostURL) == file && videomedia.LinkUniqueID(p.PostURL) == unique {
+			postURL = p.PostURL
 		}
 	}
 	if !hasPayload && file == "" && unique == "" {
@@ -87,7 +104,13 @@ func videoContextCard(db *sql.DB, chatID int64, message *telebot.Message) string
 			}
 		}
 	}
-	return fmt.Sprintf("[Видео, %s; %s; %s]", durationText, status, ref)
+	card := fmt.Sprintf("[Видео, %s; %s; %s]", durationText, status, ref)
+	if postURL != "" {
+		if post := fixupxPostContext(context.Background(), db, chatID, message.ID, postURL); post != "" {
+			card += "\n" + post
+		}
+	}
+	return card
 }
 
 func appendVideoContext(text string, message *telebot.Message, chatID int64) string {

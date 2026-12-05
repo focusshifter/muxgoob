@@ -76,6 +76,9 @@ func (p *SelfPromptPlugin) Start(config interface{}) {
 }
 
 func (p *SelfPromptPlugin) Process(message *telebot.Message) {
+	if message == nil || message.Chat == nil || !registry.ChatAllowed(context.Background(), message.Chat.ID) {
+		return
+	}
 	if message.Text == "" {
 		return
 	}
@@ -167,20 +170,13 @@ func (p *SelfPromptPlugin) handleCommand(message *telebot.Message) {
 		return
 	}
 
-	// Check permissions
-	isOwner := message.Sender.Username == registry.Config.OwnerUsername
-	if !isOwner {
-		registry.Bot.Reply(message, "Only chat administrators can change self-prompt settings")
+	// Configuration and forced generation are owner-private administrative actions.
+	if !registry.IsPrivateOwnerMessage(message) {
 		return
 	}
-	isOwnerPrivateChat := message.Chat.Type == telebot.ChatPrivate && isOwner
 
 	// Handle global commands (owner only)
 	if strings.HasPrefix(parts[1], "global") {
-		if !isOwner {
-			registry.Bot.Reply(message, "Only the bot owner can change global settings")
-			return
-		}
 		switch parts[1] {
 		case "global-enable":
 			err := p.setGlobalEnabled(true)
@@ -221,11 +217,11 @@ func (p *SelfPromptPlugin) handleCommand(message *telebot.Message) {
 		return
 	}
 
-	// Handle chat-specific commands (admin or owner)
+	// Handle chat-specific commands (private owner only)
 	switch parts[1] {
 	case "force":
 		targetChatID := message.Chat.ID
-		if isOwnerPrivateChat && len(parts) >= 3 {
+		if len(parts) >= 3 {
 			parsedChatID, err := strconv.ParseInt(parts[2], 10, 64)
 			if err != nil {
 				registry.Bot.Reply(message, "Invalid chat ID. Please specify a valid numeric chat ID")
@@ -271,12 +267,7 @@ func (p *SelfPromptPlugin) handleCommand(message *telebot.Message) {
 		registry.Bot.Reply(message, fmt.Sprintf("Self-prompt interval set to %d messages", interval))
 
 	default:
-		var availableCommands string
-		if isOwner {
-			availableCommands = "force [chat_id], enable, disable, interval <number>, global-enable, global-disable, global-interval <number>"
-		} else {
-			availableCommands = "force, enable, disable, interval <number>"
-		}
+		availableCommands := "force [chat_id], enable, disable, interval <number>, global-enable, global-disable, global-interval <number>"
 		registry.Bot.Reply(message, fmt.Sprintf("Unknown command. Available commands: %s", availableCommands))
 	}
 }
@@ -523,6 +514,9 @@ var generateUserFactsFunc func(p *SelfPromptPlugin, chatID int64, user activeCha
 var consolidatePersonFactsFunc func(chatID int64, userName string, currentFacts string) string
 
 func (p *SelfPromptPlugin) updatePrompt(chatID int64) {
+	if !registry.ChatAllowed(context.Background(), chatID) {
+		return
+	}
 	log.Printf("[selfprompt] Updating prompt for chat %d", chatID)
 
 	if p.shouldBootstrapChat(chatID) {
@@ -535,6 +529,9 @@ func (p *SelfPromptPlugin) updatePrompt(chatID int64) {
 }
 
 func (p *SelfPromptPlugin) updatePromptFromMessages(chatID int64, messages []telebot.Message) {
+	if !registry.ChatAllowed(context.Background(), chatID) {
+		return
+	}
 	if len(messages) == 0 {
 		return
 	}
@@ -629,6 +626,9 @@ func (p *SelfPromptPlugin) shouldBootstrapChat(chatID int64) bool {
 }
 
 func (p *SelfPromptPlugin) bootstrapChat(chatID int64, batchSize int) {
+	if !registry.ChatAllowed(context.Background(), chatID) {
+		return
+	}
 	if batchSize <= 0 {
 		batchSize = 20
 	}
@@ -755,6 +755,9 @@ func filterMessagesByUser(messages []telebot.Message, userID int64) []telebot.Me
 }
 
 func (p *SelfPromptPlugin) updatePersonFacts(chatID int64, messages []telebot.Message, _ string) {
+	if !registry.ChatAllowed(context.Background(), chatID) {
+		return
+	}
 	if err := chatmemory.EnsureSchema(p.db); err != nil {
 		log.Printf("[selfprompt] Error ensuring structured memory schema for person facts in chat %d: %v", chatID, err)
 		return
@@ -867,6 +870,9 @@ func bootstrapFactsRequired(currentFacts string) bool {
 }
 
 func consolidatePersonFacts(chatID int64, userName string, currentFacts string) string {
+	if !registry.ChatAllowed(context.Background(), chatID) {
+		return currentFacts
+	}
 	client, model := buildOpenAIClientForModel(&chatID, "")
 	systemMsg := `You consolidate a person's profile by merging overlapping bullets while preserving all durable meaning.`
 
@@ -936,6 +942,9 @@ Current profile:
 }
 
 func consolidateChatPrompt(chatID int64, currentPrompt string) string {
+	if !registry.ChatAllowed(context.Background(), chatID) {
+		return currentPrompt
+	}
 	client, model := buildOpenAIClientForModel(&chatID, "")
 	systemMsg := `You consolidate chat reply guidance by removing repetition while preserving all durable meaning.`
 
@@ -982,6 +991,9 @@ Current prompt:
 }
 
 func (p *SelfPromptPlugin) generateNewPrompt(chatID int64, history string, currentPrompt string) string {
+	if !registry.ChatAllowed(context.Background(), chatID) {
+		return currentPrompt
+	}
 	client, model := buildOpenAIClient(&chatID)
 
 	systemMsg := `You refine durable chat-specific reply guidance.`
@@ -1081,6 +1093,9 @@ Chat history:
 }
 
 func (p *SelfPromptPlugin) generateUserFacts(chatID int64, user activeChatUser, history string, currentFacts string) string {
+	if !registry.ChatAllowed(context.Background(), chatID) {
+		return currentFacts
+	}
 	client, model := buildOpenAIClient(&chatID)
 
 	systemMsg := `You extract new evidence about a chat member from their recent messages.`

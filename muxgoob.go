@@ -64,6 +64,9 @@ func main() {
 	}
 
 	registry.Bot = &registry.BotWrapper{Bot: bot}
+	if err := registry.InitChatAccess(database.DB, registry.Bot, registry.Config.OwnerUserID); err != nil {
+		log.Fatal("[muxgoob] Failed to initialize chat access: ", err)
+	}
 
 	for _, d := range registry.Plugins {
 		go d.Start(stormDb)
@@ -114,6 +117,9 @@ func handleEditedMessage(message *telebot.Message) {
 	if message == nil || message.Chat == nil || message.Sender == nil || database.DB == nil {
 		return
 	}
+	if !registry.ChatAllowed(context.Background(), message.Chat.ID) {
+		return
+	}
 	if _, err := database.SaveIncomingMessage(context.Background(), database.DB, message); err != nil {
 		log.Printf("[muxgoob] Error ingesting edit chat=%d message=%d: %v", message.Chat.ID, message.ID, err)
 	}
@@ -121,6 +127,9 @@ func handleEditedMessage(message *telebot.Message) {
 
 func handleIncomingMessage(message *telebot.Message) {
 	if message == nil || message.Chat == nil || message.Sender == nil || database.DB == nil {
+		return
+	}
+	if !registry.ChatAllowed(context.Background(), message.Chat.ID) {
 		return
 	}
 	changed, err := database.SaveIncomingMessage(context.Background(), database.DB, message)

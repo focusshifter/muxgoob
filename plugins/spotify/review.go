@@ -27,6 +27,9 @@ import (
 // generateAndPublishReview builds a review using LLMs and publishes it
 // Returns the Telegraph page URL or an empty string on failure
 func generateAndPublishReview(chatID int64, typ, spotifyID, artist, title, year string, album *SpotifyAlbum) string {
+	if !registry.ChatAllowed(context.Background(), chatID) {
+		return ""
+	}
 	if registry.Config.SpotifyReviewMicroblogAuth == "" {
 		return ""
 	}
@@ -202,6 +205,9 @@ func callChatModelForReview(chatID *int64, prompt, typ string) (string, sql.Null
 }
 
 func callChatModelForReviewContext(parent context.Context, chatID *int64, prompt, typ string) (string, sql.NullFloat64, string, error) {
+	if chatID != nil && !registry.ChatAllowed(parent, *chatID) {
+		return "", sql.NullFloat64{}, "", registry.ErrChatNotAllowed
+	}
 	var client chattools.ChatCompletionCreator
 	model := resolveSpotifyReviewModel(chatID)
 	configuredModel := model
@@ -551,6 +557,9 @@ func RegenerateReview(chatID int64, spotifyID string) (string, error) {
 }
 
 func regenerateReviewForType(chatID int64, itemType, spotifyID string) (string, error) {
+	if !registry.ChatAllowed(context.Background(), chatID) {
+		return "", registry.ErrChatNotAllowed
+	}
 	var artist, title, year string
 	return runReviewPublication(itemType, spotifyID, true, reviewPublicationOps{
 		lookup: lookupReviewURL,

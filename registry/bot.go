@@ -23,6 +23,17 @@ type BotWrapper struct {
 	ReactFunc    func(message *telebot.Message, emoji string) error
 }
 
+var ErrChatNotAllowed = errors.New("chat is not allowed")
+
+// Outbound recipients must be concrete numeric Telegram chat IDs, never aliases.
+func outgoingChatAllowed(to telebot.Recipient) bool {
+	if to == nil {
+		return false
+	}
+	id, err := strconv.ParseInt(to.Recipient(), 10, 64)
+	return err == nil && ChatAllowed(context.Background(), id)
+}
+
 const telegramMessageChunkSize = 4000
 
 type telegramAPIResponse struct {
@@ -49,6 +60,9 @@ type telegramChatInfoResponse struct {
 func (b *BotWrapper) AvailableReactionEmojis(chatID int64) (emojis []string, constrained bool, err error) {
 	if b == nil || b.Bot == nil {
 		return nil, false, errors.New("bot is not initialized")
+	}
+	if !ChatAllowed(context.Background(), chatID) {
+		return nil, false, ErrChatNotAllowed
 	}
 	response, err := b.Bot.Raw("getChat", map[string]interface{}{"chat_id": chatID})
 	if err != nil {
@@ -81,6 +95,9 @@ func (b *BotWrapper) AvailableReactionEmojis(chatID int64) (emojis []string, con
 func (b *BotWrapper) React(message *telebot.Message, emoji string) error {
 	if b == nil || message == nil || message.Chat == nil {
 		return errors.New("reaction requires a message with a chat")
+	}
+	if !ChatAllowed(context.Background(), message.Chat.ID) {
+		return ErrChatNotAllowed
 	}
 	if b.ReactFunc != nil {
 		return b.ReactFunc(message, emoji)
@@ -130,6 +147,9 @@ func (b *BotWrapper) Send(to telebot.Recipient, what interface{}, options ...int
 }
 
 func (b *BotWrapper) sendSingle(to telebot.Recipient, what interface{}, options ...interface{}) (*telebot.Message, error) {
+	if !outgoingChatAllowed(to) {
+		return nil, ErrChatNotAllowed
+	}
 	// If we have a custom SendFunc (for testing), use it
 	if b.SendFunc != nil {
 		return b.SendFunc(to, what, options...)
@@ -254,6 +274,9 @@ func splitMessage(text string, limit int) []string {
 // Reply sends a reply to a message and saves it to the database.
 // String payloads are split through Send so long replies also respect Telegram limits.
 func (b *BotWrapper) Reply(message *telebot.Message, what interface{}, options ...interface{}) (*telebot.Message, error) {
+	if message == nil || message.Chat == nil || !outgoingChatAllowed(message.Chat) {
+		return nil, ErrChatNotAllowed
+	}
 	// If we have a custom ReplyFunc (for testing), use it
 	if b.ReplyFunc != nil {
 		return b.ReplyFunc(message, what, options...)
@@ -308,6 +331,9 @@ func getChatID(chat *telebot.Chat) interface{} {
 
 // Notify sends a chat action notification
 func (b *BotWrapper) Notify(to telebot.Recipient, action telebot.ChatAction) error {
+	if !outgoingChatAllowed(to) {
+		return ErrChatNotAllowed
+	}
 	// If we have a custom NotifyFunc (for testing), use it
 	if b.NotifyFunc != nil {
 		return b.NotifyFunc(to, action)
@@ -323,6 +349,9 @@ func (b *BotWrapper) Notify(to telebot.Recipient, action telebot.ChatAction) err
 }
 
 func (b *BotWrapper) SendPoll(to telebot.Recipient, question string, options []string, isAnonymous bool, allowsMultipleAnswers bool) (*telebot.Message, error) {
+	if !outgoingChatAllowed(to) {
+		return nil, ErrChatNotAllowed
+	}
 	if b.SendPollFunc != nil {
 		return b.SendPollFunc(to, question, options, isAnonymous, allowsMultipleAnswers)
 	}

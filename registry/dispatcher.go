@@ -80,6 +80,9 @@ func (d *Dispatcher) DispatchContext(ctx context.Context, message *telebot.Messa
 	}
 
 	for {
+		if !ChatAllowed(ctx, message.Chat.ID) {
+			return ErrChatNotAllowed
+		}
 		d.mu.Lock()
 		if d.closing {
 			d.mu.Unlock()
@@ -190,7 +193,10 @@ func (d *Dispatcher) processMessage(message *telebot.Message) {
 					log.Printf("[registry] Plugin panic plugin=%s chat=%d message=%d panic=%v\n%s", name, message.Chat.ID, message.ID, recovered, debug.Stack())
 				}
 			}()
-			plugin.Process(message)
+			// Recheck after waiting for capacity: queued work may be revoked.
+			if ChatAllowed(context.Background(), message.Chat.ID) {
+				plugin.Process(message)
+			}
 		}()
 	}
 	pluginWG.Wait()

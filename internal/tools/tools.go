@@ -131,6 +131,9 @@ func RunLoop(
 	}
 
 	for i := 0; i < maxIterations; i++ {
+		if err := checkAdmission(ctx); err != nil {
+			return "", err
+		}
 		log.Printf("[tools] completion request iteration=%d model=%s messages=%d tools=%d", i+1, req.Model, len(req.Messages), len(req.Tools))
 		resp, err := client.CreateChatCompletion(ctx, req)
 		if err != nil {
@@ -160,6 +163,9 @@ func RunLoop(
 
 		req.Messages = append(req.Messages, choice.Message)
 		for _, toolCall := range choice.Message.ToolCalls {
+			if err := checkAdmission(ctx); err != nil {
+				return "", err
+			}
 			log.Printf("[tools] calling %s args=%s", toolCall.Function.Name, toolCall.Function.Arguments)
 			toolResult := registry.Execute(ctx, toolCall)
 			req.Messages = append(req.Messages, openai.ChatCompletionMessage{

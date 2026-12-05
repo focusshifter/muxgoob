@@ -39,6 +39,9 @@ func maybeQueueImageMetadata(message *telebot.Message) {
 	if message == nil || message.Chat == nil || message.ID == 0 || message.Photo == nil || strings.TrimSpace(message.Photo.FileID) == "" || sqliteDb == nil {
 		return
 	}
+	if !registry.ChatAllowed(context.Background(), message.Chat.ID) {
+		return
+	}
 	if !isImageMetadataEnabled() || !allowImageMetadataEnrichment() {
 		return
 	}
@@ -84,6 +87,9 @@ func allowImageMetadataEnrichment() bool {
 func describeAndStoreImageMetadata(message *telebot.Message) error {
 	if message == nil || message.Chat == nil || message.Photo == nil {
 		return nil
+	}
+	if !registry.ChatAllowed(context.Background(), message.Chat.ID) {
+		return registry.ErrChatNotAllowed
 	}
 	fileID := strings.TrimSpace(message.Photo.FileID)
 	if fileID == "" || sqliteDb == nil {
@@ -151,6 +157,9 @@ func saveImageMetadata(db *sql.DB, chatID int64, messageID int, fileID string, m
 func realDescribeImageForMetadata(message *telebot.Message, target *ResolvedImageTarget) (ImageMetadataDescription, error) {
 	if message == nil || message.Chat == nil || target == nil {
 		return ImageMetadataDescription{}, nil
+	}
+	if !registry.ChatAllowed(context.Background(), message.Chat.ID) {
+		return ImageMetadataDescription{}, registry.ErrChatNotAllowed
 	}
 	downloadedPath, err := downloadTelegramImage(target.FileID)
 	if err != nil {

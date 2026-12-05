@@ -68,6 +68,9 @@ func imageVisionClient(chatID int64) (openaicodex.ChatCompletionCreator, string,
 }
 
 func createImageVisionCompletion(ctx context.Context, chatID int64, build func(string) openai.ChatCompletionRequest) (openai.ChatCompletionResponse, string, error) {
+	if !registry.ChatAllowed(ctx, chatID) {
+		return openai.ChatCompletionResponse{}, "", registry.ErrChatNotAllowed
+	}
 	client, model, err := imageVisionClient(chatID)
 	if err != nil {
 		return openai.ChatCompletionResponse{}, "", err

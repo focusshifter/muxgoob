@@ -69,7 +69,7 @@ func (p *PromptMgrPlugin) Start(interface{}) {
 }
 
 func (p *PromptMgrPlugin) Process(message *telebot.Message) {
-	if message.Text == "" {
+	if message == nil || message.Chat == nil || message.Sender == nil || message.Text == "" {
 		return
 	}
 
@@ -100,14 +100,14 @@ func (p *PromptMgrPlugin) Process(message *telebot.Message) {
 		return
 	}
 
-	// Check if the user is the owner
-	isOwner := message.Sender.Username == registry.Config.OwnerUsername
-
-	// Private chat with owner can manage any chat's prompt
-	isOwnerPrivateChat := message.Chat.Type == telebot.ChatPrivate && isOwner
-
-	log.Printf("[promptmgr] Is owner: %v, Is owner private chat: %v (chat type: %v, sender: %q, owner: %q)",
-		isOwner, isOwnerPrivateChat, message.Chat.Type, message.Sender.Username, registry.Config.OwnerUsername)
+	// Current-chat reads keep their existing group behavior. Every mutation or
+	// cross-chat lookup must be an authenticated owner DM, before parsing or SQL.
+	isOwner := registry.IsOwnerMessage(message)
+	isOwnerPrivateChat := registry.IsPrivateOwnerMessage(message)
+	currentChatRead := len(args) == 1 || (len(args) == 2 && args[1] == "current")
+	if !currentChatRead && !isOwnerPrivateChat {
+		return
+	}
 
 	// All other commands are restricted to owners only
 	if !isOwner {
@@ -145,7 +145,7 @@ func (p *PromptMgrPlugin) Process(message *telebot.Message) {
 				// List versions for this chat
 				listPromptVersions(chatID, bot, message)
 			}
-		} else if len(args) >= 2 {
+		} else if len(args) >= 3 {
 			// Format: !prompt revert <version> - revert current chat to version
 			version, err := strconv.Atoi(args[2])
 			if err != nil {
@@ -206,18 +206,15 @@ func (p *PromptMgrPlugin) Process(message *telebot.Message) {
 }
 
 func (p *PromptMgrPlugin) processPersonFactCommand(message *telebot.Message) {
+	if !registry.IsPrivateOwnerMessage(message) {
+		return
+	}
 	bot := registry.Bot
 	args := strings.Fields(message.Text)
 	if len(args) < 3 {
 		sendPromptMessage(bot, message.Chat, "Invalid command format. Use:\n"+
 			"!personfact <chat_id> <user_id|@username> - Show facts for a chat\n"+
 			"!personfact <chat_id> <user_id|@username> <new_facts> - Set facts for another chat")
-		return
-	}
-
-	isOwner := message.Sender.Username == registry.Config.OwnerUsername
-	if !isOwner {
-		sendPromptMessage(bot, message.Chat, "Sorry, only the bot owner can control person facts.")
 		return
 	}
 
@@ -257,16 +254,13 @@ func (p *PromptMgrPlugin) processPersonFactCommand(message *telebot.Message) {
 }
 
 func (p *PromptMgrPlugin) processPersonFactsCommand(message *telebot.Message) {
+	if !registry.IsPrivateOwnerMessage(message) {
+		return
+	}
 	bot := registry.Bot
 	args := strings.Fields(message.Text)
 	if len(args) != 2 {
 		sendPromptMessage(bot, message.Chat, "Invalid command format. Use:\n!personfacts <chat_id>")
-		return
-	}
-
-	isOwner := message.Sender.Username == registry.Config.OwnerUsername
-	if !isOwner {
-		sendPromptMessage(bot, message.Chat, "Sorry, only the bot owner can control person facts.")
 		return
 	}
 
@@ -512,8 +506,7 @@ func updatePrompt(chatID int64, newPrompt string, bot *registry.BotWrapper, mess
 	log.Printf("[promptmgr] Updating prompt for chat %d", chatID)
 	// Ensure we're updating global prompt if it's a private chat with owner and global keyword is used
 	if strings.TrimSpace(newPrompt) == "global" &&
-		message.Chat.Type == telebot.ChatPrivate &&
-		message.Sender.Username == registry.Config.OwnerUsername {
+		registry.IsPrivateOwnerMessage(message) {
 
 		// Get the current global prompt
 		var prompt string
@@ -535,8 +528,7 @@ func updatePrompt(chatID int64, newPrompt string, bot *registry.BotWrapper, mess
 
 	// If the prompt is "global <new_prompt>" and user is owner, update global prompt
 	if strings.HasPrefix(newPrompt, "global ") &&
-		message.Chat.Type == telebot.ChatPrivate &&
-		message.Sender.Username == registry.Config.OwnerUsername {
+		registry.IsPrivateOwnerMessage(message) {
 
 		globalPrompt := strings.TrimPrefix(newPrompt, "global ")
 		err := savePromptVersion(GLOBAL_CHAT_ID, globalPrompt)

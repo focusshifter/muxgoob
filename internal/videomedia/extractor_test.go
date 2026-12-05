@@ -17,26 +17,30 @@ import (
 
 func TestProbeAndSampling(t *testing.T) {
 	raw := []byte(`{"format":{"duration":"10.0","format_name":"mov,mp4"},"streams":[{"index":0,"codec_type":"video","width":1920,"height":1080,"avg_frame_rate":"25/1"},{"index":1,"codec_type":"audio"}]}`)
-	duration, index, audio, interval, err := parseProbe(raw, 120*time.Second)
+	duration, index, audio, err := parseProbe(raw, 120*time.Second)
 	if err != nil || duration != 10 || index != 0 || !audio {
 		t.Fatalf("probe %v %d %v %v", duration, index, audio, err)
 	}
-	times := sampleTimes(duration, interval, 16)
-	if len(times) != 16 || times[0] != 0 || times[len(times)-1] >= duration || times[len(times)-1] < 9 {
-		t.Fatalf("sampling %v", times)
+	pts := make([]float64, 250)
+	for i := range pts {
+		pts[i] = float64(i) / 25
 	}
-	for i := 1; i < len(times); i++ {
-		if times[i] <= times[i-1] {
+	indices, err := sampleFrameIndices(pts, 16)
+	if err != nil || len(indices) != 16 || indices[0] != 0 || indices[len(indices)-1] != 249 {
+		t.Fatalf("sampling %v %v", indices, err)
+	}
+	for i := 1; i < len(indices); i++ {
+		if indices[i] <= indices[i-1] {
 			t.Fatal("unordered or duplicate samples")
 		}
 	}
 	for _, bad := range []string{`{}`, `{"format":{"duration":"NaN"}}`, strings.Replace(string(raw), `"10.0"`, `"121"`, 1), strings.Replace(string(raw), `1920`, `100000`, 1)} {
-		if _, _, _, _, err := parseProbe([]byte(bad), 120*time.Second); err == nil {
+		if _, _, _, err := parseProbe([]byte(bad), 120*time.Second); err == nil {
 			t.Fatalf("accepted probe %s", bad)
 		}
 	}
-	if times := sampleTimes(0.01, 1, 16); len(times) != 1 || times[0] != 0 {
-		t.Fatalf("tiny dedupe %v", times)
+	if indices, err := sampleFrameIndices([]float64{0}, 16); err != nil || len(indices) != 1 || indices[0] != 0 {
+		t.Fatalf("single frame %v %v", indices, err)
 	}
 }
 func TestCappedOutputAndAudio(t *testing.T) {

@@ -123,6 +123,9 @@ func memoryAdminTools(db *sql.DB, chatID int64, trackers ...*memoryMutationTrack
 		chattools.NewListMemoriesTool(db, chatID),
 		chattools.NewSearchMemoriesTool(db, chatID),
 	}
+	if !registry.ChatAllowed(context.Background(), chatID) {
+		return readOnly
+	}
 	mutations := []chattools.Tool{
 		chattools.NewRememberChatLoreTool(db, chatID),
 		chattools.NewRememberPersonFactTool(db, chatID),
@@ -263,6 +266,9 @@ func (p *ReplyPlugin) Process(message *telebot.Message) {
 		return
 	}
 
+	if !registry.ChatAllowed(context.Background(), message.Chat.ID) {
+		return
+	}
 	maybeQueueImageMetadata(message)
 
 	// Check for owner-only cross-chat requests before ordinary routing.
@@ -274,9 +280,10 @@ func (p *ReplyPlugin) Process(message *telebot.Message) {
 	if messageText != "" {
 		if matches := replyCmdExp.FindStringSubmatch(messageText); matches != nil {
 			// Only process private messages from the owner
-			if message.Chat.Type != telebot.ChatPrivate ||
-				message.Sender.Username != registry.Config.OwnerUsername {
-				log.Printf("[reply] !reply command received from non-owner: %s", message.Sender.Username)
+			if message.Sender == nil || message.Chat.Type != telebot.ChatPrivate ||
+				(registry.Config.OwnerUserID > 0 && (message.Chat.ID != registry.Config.OwnerUserID || int64(message.Sender.ID) != registry.Config.OwnerUserID)) ||
+				(registry.Config.OwnerUserID == 0 && message.Sender.Username != registry.Config.OwnerUsername) {
+				log.Printf("[reply] !reply command received outside owner private chat")
 				return
 			}
 
@@ -286,6 +293,9 @@ func (p *ReplyPlugin) Process(message *telebot.Message) {
 				return
 			}
 
+			if !registry.ChatAllowed(context.Background(), chatID) {
+				return
+			}
 			// Get the message to use for the reply
 			var targetMessage *telebot.Message
 			if len(matches) > 2 && matches[2] != "" {
@@ -542,6 +552,10 @@ func (p *ReplyPlugin) processSuperuserCommand(message *telebot.Message, messageT
 	}
 	log.Printf("[reply] accepted !su owner=%s source_chat=%d target_chat=%d", message.Sender.Username, message.Chat.ID, targetChatID)
 	if body, direct := parseDirectRememberChatLore(instruction); direct {
+		if !registry.ChatAllowed(context.Background(), targetChatID) {
+			sendReplyWithLog(bot, message.Chat, "Target chat is not allowed; archived research is read-only.", replyOptionsForMessage(message))
+			return
+		}
 		if body == "" {
 			sendReplyWithLog(bot, message.Chat, "Usage: !su <chat_id> !rememberChatLore <exact text>", replyOptionsForMessage(message))
 			return
@@ -1831,6 +1845,9 @@ func fetchPrefillMembers(chatID int64) []string {
 }
 
 func isBotSuperAdmin(message *telebot.Message) bool {
+	if registry.Config.OwnerUserID > 0 {
+		return message != nil && message.Sender != nil && int64(message.Sender.ID) == registry.Config.OwnerUserID
+	}
 	return message != nil && message.Sender != nil && registry.Config.OwnerUsername != "" && strings.EqualFold(message.Sender.Username, registry.Config.OwnerUsername)
 }
 
@@ -1914,6 +1931,10 @@ var askChatGpt = func(message *telebot.Message) string {
 }
 
 func askChatGptWithMode(message *telebot.Message, memoryAdmin bool, mutationTracker *memoryMutationTracker, allowReaction bool) string {
+	// Superuser reads archived target context but never sends to it; ordinary calls must be allowed.
+	if !memoryAdmin && (message == nil || message.Chat == nil || !registry.ChatAllowed(context.Background(), message.Chat.ID)) {
+		return ""
+	}
 	// Safety check for test environment
 	if message == nil {
 		log.Printf("[reply] Message is nil in askChatGpt")
@@ -2152,7 +2173,12 @@ func askChatGptWithMode(message *telebot.Message, memoryAdmin bool, mutationTrac
 		return ""
 	}
 
-	completionContext := context.Background()
+	completionContext := chattools.WithAdmission(context.Background(), func(ctx context.Context) bool {
+		if memoryAdmin {
+			return true
+		} // Authenticated owner-private archive workflow; never authorizes target sends.
+		return message.Chat != nil && registry.ChatAllowed(ctx, message.Chat.ID)
+	})
 	if isImageGenerationRequest {
 		completionContext = openaicodex.WithoutFallback(completionContext)
 	}
@@ -2160,7 +2186,7 @@ func askChatGptWithMode(message *telebot.Message, memoryAdmin bool, mutationTrac
 	var resp string
 	if imagePromptMode == "direct" {
 		log.Print(formatChatGPTRequestLog(registry.GetImagePromptProvider(chatID)+"-image-prompt", composerModel, message.Chat.ID, len(question), 1))
-		resp, err = runImagePromptComposer(context.Background(), composerClient, composerModel, userMessage, superAdminDirective(message), message.Chat.ID, imageTool)
+		resp, err = runImagePromptComposer(completionContext, composerClient, composerModel, userMessage, superAdminDirective(message), message.Chat.ID, imageTool)
 	} else {
 		log.Print(formatChatGPTRequestLog(effectiveProvider, model, message.Chat.ID, len(question), len(toolRegistry.Definitions())))
 		resp, err = chattools.RunLoop(
@@ -2210,7 +2236,7 @@ func askChatGptWithMode(message *telebot.Message, memoryAdmin bool, mutationTrac
 			log.Printf("[reply] Image prompt composer fallback is enabled but router provider/model is not configured")
 		} else {
 			log.Print(formatChatGPTRequestLog(registry.GetImagePromptProvider(chatID)+"-image-prompt-fallback", composerModel, message.Chat.ID, len(question), 1))
-			fallbackResp, fallbackErr := runImagePromptComposer(context.Background(), composerClient, composerModel, userMessage, superAdminDirective(message), message.Chat.ID, imageTool)
+			fallbackResp, fallbackErr := runImagePromptComposer(completionContext, composerClient, composerModel, userMessage, superAdminDirective(message), message.Chat.ID, imageTool)
 			if fallbackErr != nil {
 				log.Printf("[reply] Image prompt composer fallback error: %v", fallbackErr)
 			} else if fallbackResp != "" {

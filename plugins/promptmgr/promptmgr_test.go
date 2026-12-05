@@ -409,12 +409,8 @@ func TestPromptMgrPlugin_ProcessPersonFactCommands(t *testing.T) {
 			Sender: &telebot.User{Username: "not_owner"},
 			Chat:   &telebot.Chat{ID: 123, Type: telebot.ChatPrivate},
 		})
-		if !mockBot.SendCalled {
-			t.Fatal("expected Send to be called")
-		}
-		messageText, _ := mockBot.SendWhat.(string)
-		if !strings.Contains(messageText, "only the bot owner") {
-			t.Fatalf("expected owner error, got %q", messageText)
+		if mockBot.SendCalled {
+			t.Fatal("unauthorized administrative commands must be silent")
 		}
 	})
 
@@ -467,12 +463,8 @@ func TestPromptMgrPlugin_ProcessPersonFactCommands(t *testing.T) {
 			Sender: &telebot.User{Username: "not_owner"},
 			Chat:   &telebot.Chat{ID: 123, Type: telebot.ChatPrivate},
 		})
-		if !mockBot.SendCalled {
-			t.Fatal("expected Send to be called")
-		}
-		messageText, _ := mockBot.SendWhat.(string)
-		if !strings.Contains(messageText, "only the bot owner") {
-			t.Fatalf("expected owner error, got %q", messageText)
+		if mockBot.SendCalled {
+			t.Fatal("unauthorized administrative commands must be silent")
 		}
 	})
 }

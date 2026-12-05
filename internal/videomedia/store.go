@@ -36,7 +36,10 @@ func EnsureSchema(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	return EnsureAnalysisJobs(db)
+	if err := EnsureAnalysisJobs(db); err != nil {
+		return err
+	}
+	return EnsureLinkPreviews(db)
 }
 func validateHash(hash string) error {
 	if len(hash) != 64 || strings.ToLower(hash) != hash {

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/focusshifter/muxgoob/internal/fixupx"
 	"github.com/focusshifter/muxgoob/internal/telegrammedia"
 	"github.com/focusshifter/muxgoob/internal/videomedia"
 	"github.com/tucnak/telebot"
@@ -19,9 +20,9 @@ func SaveIncomingMessage(ctx context.Context, db *sql.DB, message *telebot.Messa
 	return saveMessage(ctx, db, message, false)
 }
 
-// SaveReferencedVideoMessage materializes an unseen video parent in the trusted
-// current chat. It never dispatches or recursively saves referenced messages.
-// The bool reports an insertion; known parents and non-video parents are skipped.
+// SaveReferencedVideoMessage materializes an unseen video or linked-post parent
+// in the trusted current chat. It never dispatches or recursively saves references.
+// The bool reports an insertion; known parents and parents without a source are skipped.
 func SaveReferencedVideoMessage(ctx context.Context, db *sql.DB, currentChatID int64, parent *telebot.Message) (bool, error) {
 	if parent == nil {
 		return false, nil
@@ -32,7 +33,7 @@ func SaveReferencedVideoMessage(ctx context.Context, db *sql.DB, currentChatID i
 	if parent.Chat != nil && parent.Chat.ID != currentChatID {
 		return false, errors.New("referenced message belongs to another chat")
 	}
-	if telegrammedia.Video(parent) == nil && parent.VideoNote == nil {
+	if telegrammedia.Video(parent) == nil && parent.VideoNote == nil && len(fixupx.ExtractLinks(parent)) == 0 {
 		return false, nil
 	}
 	message := *parent
@@ -171,15 +172,35 @@ func saveMessage(ctx context.Context, db *sql.DB, message *telebot.Message, inse
 		}
 	}
 
+	var source *telebot.File
+	if video := telegrammedia.Video(message); video != nil {
+		source = &video.File
+	} else if message.VideoNote != nil {
+		source = &message.VideoNote.File
+	} else if links := fixupx.ExtractLinks(message); len(links) > 0 {
+		// Only the first linked post is a source. Never synthesize Telegram media
+		// in messages.data or turn the source identity into a content-byte hash.
+		postURL := links[0]
+		if err := videomedia.UpsertPendingLinkTx(ctx, tx, message.Chat.ID, message.ID, postURL); err != nil {
+			return false, fmt.Errorf("persist linked preview: %w", err)
+		}
+		source = &telebot.File{FileID: videomedia.LinkFileID(postURL), FileUniqueID: videomedia.LinkUniqueID(postURL)}
+		if err := insertVideoMedia(ctx, tx, message, "video", *source, 0, 0, 0, "", nil, struct {
+			Kind    string `json:"kind"`
+			PostURL string `json:"post_url"`
+		}{"fixupx", postURL}); err != nil {
+			return false, err
+		}
+	}
+	if source == nil || telegrammedia.Video(message) != nil || message.VideoNote != nil {
+		if err := videomedia.DeleteLinkPreviewTx(ctx, tx, message.Chat.ID, message.ID); err != nil {
+			return false, fmt.Errorf("delete obsolete linked preview: %w", err)
+		}
+	}
+
 	if !insertOnly {
 		// Persist work with the source, including edits received without plugin
 		// dispatch. Referenced/history parents must never trigger automatic work.
-		var source *telebot.File
-		if video := telegrammedia.Video(message); video != nil {
-			source = &video.File
-		} else if message.VideoNote != nil {
-			source = &message.VideoNote.File
-		}
 		if source != nil {
 			if err := videomedia.EnqueueAnalysisJobTx(ctx, tx, videomedia.AnalysisJob{
 				ChatID: message.Chat.ID, MessageID: message.ID,

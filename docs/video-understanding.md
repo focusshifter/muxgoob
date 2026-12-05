@@ -28,6 +28,31 @@ Only newly received/replaced media are queued: startup does not bulk-analyze the
 archive, and merely materializing a referenced historical parent does not enqueue
 background work. Explicit detail requests retain their existing scoped behavior.
 
+## FixupX links
+
+A newly received HTTPS `fixupx.com/<user>/status/<id>` link can enter the same
+automatic queue. The first supported post link in a message is used; this does
+not enable arbitrary websites, X-page scraping, playlists or HLS. The preview's
+OpenGraph/Twitter metadata supplies the verbatim post title/description and MP4
+reference. Empty descriptions remain empty. Only validated public-network
+FixupX HTML and `video.twimg.com` MP4 downloads are allowed, with independent
+redirect/DNS, byte and deadline guards. Chat whitelist admission precedes them.
+
+Post text is stored per chat/message, separately from the byte-shared video
+artifact, and rendered as bounded untrusted context alongside the video card.
+`getVideoDetails(section="post", ...)` retrieves the stored description in
+lossless bounded pages without initiating analysis. It cannot read another
+chat's preview. Raw Telegram messages and captions are not rewritten, and no
+preview image/title/description is substituted for visual evidence.
+
+## Required endpoint frames
+
+New extraction includes the first and last actual decoded video frames, not an
+estimated seek near the end. Interior samples fit inside the existing 16-frame
+budget. Very short/single-frame inputs are handled explicitly. The extraction
+pipeline cache salt is advanced; old completed evidence remains readable, but
+old global samples are not reused for new endpoint-required extraction.
+
 ## Small context, retrievable evidence
 
 Ordinary history, the current question, and reply references contain only a short

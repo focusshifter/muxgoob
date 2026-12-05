@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/focusshifter/muxgoob/internal/videomedia"
+	"github.com/focusshifter/muxgoob/registry"
 	"github.com/sashabaranov/go-openai"
 	"github.com/tucnak/telebot"
 )
@@ -29,7 +30,7 @@ func (t *VideoDetailsTool) Definition() openai.Tool {
 	return openai.Tool{Type: openai.ToolTypeFunction, Function: &openai.FunctionDefinition{Name: "getVideoDetails", Description: "Retrieve bounded untrusted video evidence for a message in this chat. New uploads are analyzed in the background; normal requests read or wait for their evidence, without retrying failed jobs. Unqueued historical videos may be analyzed on demand; owner cross-chat mode reads cached evidence only. Use pagination for the full artifact; no chat messages are sent.", Parameters: map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"message_id"}, "properties": map[string]any{
 			"message_id": map[string]any{"type": "integer", "minimum": 1},
-			"section":    map[string]any{"type": "string", "enum": []string{"summary", "transcript", "visual", "all"}},
+			"section":    map[string]any{"type": "string", "enum": []string{"summary", "transcript", "visual", "post", "all"}},
 			"offset":     map[string]any{"type": "integer", "minimum": 0}, "limit": map[string]any{"type": "integer", "minimum": 1, "maximum": 50},
 			"start": map[string]any{"type": "number", "minimum": 0}, "end": map[string]any{"type": "number", "minimum": 0},
 		}}}}
@@ -51,6 +52,7 @@ type videoDetailsResult struct {
 	Duration          float64             `json:"duration"`
 	Coverage          videomedia.Coverage `json:"coverage"`
 	Details           videomedia.Details  `json:"details"`
+	Post              *videoPostSummary   `json:"post,omitempty"`
 }
 
 func (t *VideoDetailsTool) Execute(ctx context.Context, args string) (string, error) {
@@ -72,8 +74,14 @@ func (t *VideoDetailsTool) Execute(ctx context.Context, args string) (string, er
 	if a.MessageID <= 0 || a.Offset < 0 || a.Limit < 1 || a.Limit > 50 || math.IsNaN(a.Start) || math.IsInf(a.Start, 0) || math.IsNaN(a.End) || math.IsInf(a.End, 0) || a.Start < 0 || a.End < 0 || (a.End != 0 && a.End < a.Start) {
 		return "", errors.New("invalid video bounds")
 	}
-	if a.Section != "all" && a.Section != "summary" && a.Section != "transcript" && a.Section != "visual" {
+	if a.Section != "all" && a.Section != "summary" && a.Section != "transcript" && a.Section != "visual" && a.Section != "post" {
 		return "", errors.New("unknown video section")
+	}
+	if t.allowAnalyze && !registry.ChatAllowed(ctx, t.chatID) {
+		return "", errors.New("chat access denied")
+	}
+	if a.Section == "post" {
+		return storedVideoPostDetails(ctx, sqliteDb, t.chatID, a)
 	}
 	analysis, err := t.resolve(ctx, t.chatID, a.MessageID, t.current, t.allowAnalyze)
 	// Do not expose backend errors containing paths, hashes, or file identifiers.
@@ -87,6 +95,7 @@ func (t *VideoDetailsTool) Execute(ctx context.Context, args string) (string, er
 		return "", errors.New("video analysis unavailable: invalid or incomplete evidence")
 	}
 	out := videoDetailsResult{Status: "completed", MessageID: a.MessageID, Summary: analysis.Card(videomedia.Occurrence{}).Summary, Duration: analysis.Duration, Coverage: analysis.Coverage, Details: videomedia.Details{Items: []videomedia.Detail{}, Partial: analysis.Coverage.Partial, NextOffset: a.Offset}}
+	out.Post = videoPostSummaryForMessage(ctx, sqliteDb, t.chatID, a.MessageID)
 	// Coverage itself is untrusted and can otherwise dwarf the evidence page.
 	if len(out.Coverage.FrameTimestamps) > 64 {
 		out.CoverageTruncated = true

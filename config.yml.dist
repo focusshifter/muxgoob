@@ -1,4 +1,7 @@
 telegram_key: no_key
+# Required numeric Telegram owner ID; startup refuses zero/missing IDs.
+# Only this user's genuine private DM can manage !whitelist. No automatic chat seeds.
+owner_user_id: 0
 reply_tech_link: url
 nametrigger:
   triggers:

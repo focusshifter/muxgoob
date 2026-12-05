@@ -139,6 +139,9 @@ func (t *GenerateImageTool) Definition() openai.Tool {
 }
 
 func (t *GenerateImageTool) Execute(ctx context.Context, args string) (string, error) {
+	if !registry.ChatAllowed(ctx, t.chatID) {
+		return "", registry.ErrChatNotAllowed
+	}
 	if t.generationCompleted {
 		return "", fmt.Errorf("image was already generated for this request (retained path: %q); do not regenerate after a delivery or file preparation failure", t.generatedPath)
 	}

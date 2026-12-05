@@ -91,6 +91,9 @@ func createIncomingMessageSchema(t *testing.T, db *sql.DB) {
 	if err := videomedia.EnsureAnalysisJobs(db); err != nil {
 		t.Fatalf("create analysis jobs schema: %v", err)
 	}
+	if err := videomedia.EnsureLinkPreviews(db); err != nil {
+		t.Fatalf("create link previews schema: %v", err)
+	}
 }
 
 func TestHandleIncomingVideoMessagesDispatchOncePerEdit(t *testing.T) {

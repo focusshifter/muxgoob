@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -73,7 +74,7 @@ func NewExtractor(c Config) (*Extractor, error) {
 	if c.Deadline == 0 {
 		c.Deadline = d.Deadline
 	}
-	if c.MaxBytes < 1 || c.MaxBytes > 1<<30 || c.MaxDuration <= 0 || c.MaxDuration > 10*time.Minute || c.MaxFrames < 1 || c.MaxFrames > 64 || c.Deadline <= 0 || c.Deadline > 10*time.Minute {
+	if c.MaxBytes < 1 || c.MaxBytes > 1<<30 || c.MaxDuration <= 0 || c.MaxDuration > 10*time.Minute || c.MaxFrames < 1 || c.MaxFrames > 16 || c.Deadline <= 0 || c.Deadline > 10*time.Minute {
 		return nil, errors.New("invalid video extraction limits")
 	}
 	for _, p := range []string{c.FFmpegPath, c.FFprobePath, resourceLimiterPath} {
@@ -148,13 +149,12 @@ func runPipedCommand(ctx context.Context, path, dir string, maxOutput int, args 
 }
 
 type probeStream struct {
-	Index        int    `json:"index"`
-	CodecType    string `json:"codec_type"`
-	Width        int    `json:"width"`
-	Height       int    `json:"height"`
-	Duration     string `json:"duration"`
-	AvgFrameRate string `json:"avg_frame_rate"`
-	Disposition  struct {
+	Index       int    `json:"index"`
+	CodecType   string `json:"codec_type"`
+	Width       int    `json:"width"`
+	Height      int    `json:"height"`
+	Duration    string `json:"duration"`
+	Disposition struct {
 		AttachedPic int `json:"attached_pic"`
 	} `json:"disposition"`
 }
@@ -166,60 +166,86 @@ type probeData struct {
 	Streams []probeStream `json:"streams"`
 }
 
-func parseProbe(raw []byte, maxDuration time.Duration) (float64, int, bool, float64, error) {
+func parseProbe(raw []byte, maxDuration time.Duration) (float64, int, bool, error) {
 	var p probeData
 	if err := json.Unmarshal(raw, &p); err != nil {
-		return 0, 0, false, 0, errors.New("invalid ffprobe JSON")
+		return 0, 0, false, errors.New("invalid ffprobe JSON")
 	}
 	duration, _ := strconv.ParseFloat(p.Format.Duration, 64)
 	index := -1
 	audio := false
-	interval := 0.1
 	for _, s := range p.Streams {
 		if s.CodecType == "audio" {
 			audio = true
 		}
 		if s.CodecType == "video" && s.Disposition.AttachedPic == 0 && index < 0 {
 			if s.Width <= 0 || s.Height <= 0 || s.Width > 16384 || s.Height > 16384 || int64(s.Width)*int64(s.Height) > 64<<20 {
-				return 0, 0, false, 0, errors.New("video dimensions exceed safety limits")
+				return 0, 0, false, errors.New("video dimensions exceed safety limits")
 			}
 			index = s.Index
 			if duration == 0 {
 				duration, _ = strconv.ParseFloat(s.Duration, 64)
 			}
-			rate := strings.Split(s.AvgFrameRate, "/")
-			if len(rate) == 2 {
-				n, _ := strconv.ParseFloat(rate[0], 64)
-				d, _ := strconv.ParseFloat(rate[1], 64)
-				if n > 0 && d > 0 && validTime(n) && validTime(d) {
-					interval = math.Max(0.001, d/n)
-				}
-			}
 		}
 	}
 	if index < 0 || !validTime(duration) || duration <= 0 {
-		return 0, 0, false, 0, errors.New("missing video stream or finite duration")
+		return 0, 0, false, errors.New("missing video stream or finite duration")
 	}
 	if duration > maxDuration.Seconds() {
-		return 0, 0, false, 0, errors.New("video duration exceeds limit")
+		return 0, 0, false, errors.New("video duration exceeds limit")
 	}
-	return duration, index, audio, interval, nil
+	return duration, index, audio, nil
 }
 
-// sampleTimes are requested seek timestamps, not a claim of exact decoded PTS.
-func sampleTimes(duration, interval float64, maxFrames int) []float64 {
-	if maxFrames <= 1 {
-		return []float64{0}
+// Enumerate actual decoder output, not packets, average frame rate or duration
+// minus epsilon. The bounded JSON and shared deadline fail closed for excessive
+// frame counts or clips too expensive to decode. Never truncate before EOF:
+// without EOF there is no evidence that we found the last frame.
+func decodedFramePTS(raw []byte, maxDuration time.Duration) ([]float64, error) {
+	var p struct {
+		Frames []struct {
+			PTS string `json:"best_effort_timestamp_time"`
+		} `json:"frames"`
 	}
-	end := math.Max(0, duration-math.Max(0.05, interval))
-	times := []float64{}
-	for i := 0; i < maxFrames; i++ {
-		t := end * float64(i) / float64(maxFrames-1)
-		if len(times) == 0 || t-times[len(times)-1] >= 0.001 {
-			times = append(times, t)
+	if err := json.Unmarshal(raw, &p); err != nil || len(p.Frames) == 0 || len(p.Frames) > 65536 {
+		return nil, errors.New("missing or excessive decoded frame timestamps")
+	}
+	pts := make([]float64, len(p.Frames))
+	for i, f := range p.Frames {
+		t, err := strconv.ParseFloat(f.PTS, 64)
+		if err != nil || !validTime(t) || t > maxDuration.Seconds() || (i > 0 && t < pts[i-1]) {
+			return nil, errors.New("invalid or unordered decoded frame timestamp")
+		}
+		pts[i] = t
+	}
+	return pts, nil
+}
+
+// Reserve both endpoints; interiors target uniform presentation times. Multiple
+// targets may resolve to one decoded frame in sparse/VFR clips; dedupe by frame
+// index, never by PTS (different decoded frames may legitimately share a PTS).
+func sampleFrameIndices(pts []float64, maxFrames int) ([]int, error) {
+	if len(pts) == 0 || maxFrames < 1 || maxFrames > 16 {
+		return nil, errors.New("invalid frame sampling limits")
+	}
+	if len(pts) == 1 {
+		return []int{0}, nil // One actual frame is both endpoints.
+	}
+	if maxFrames == 1 {
+		return nil, errors.New("MaxFrames=1 cannot include both decoded endpoints")
+	}
+	indices := []int{0}
+	for i := 1; i < maxFrames-1; i++ {
+		target := pts[0] + (pts[len(pts)-1]-pts[0])*float64(i)/float64(maxFrames-1)
+		n := sort.Search(len(pts), func(j int) bool { return pts[j] >= target })
+		if n > 0 && target-pts[n-1] < pts[n]-target {
+			n--
+		}
+		if n > indices[len(indices)-1] && n < len(pts)-1 {
+			indices = append(indices, n)
 		}
 	}
-	return times
+	return append(indices, len(pts)-1), nil
 }
 func (e *Extractor) Extract(ctx context.Context, input string) (result *Extraction, err error) {
 	c := e.config
@@ -280,36 +306,60 @@ func (e *Extractor) Extract(ctx context.Context, input string) (result *Extracti
 	if err != nil {
 		return nil, err
 	}
-	duration, index, audio, interval, err := parseProbe(raw, c.MaxDuration)
+	duration, index, audio, err := parseProbe(raw, c.MaxDuration)
 	if err != nil {
 		return nil, err
 	}
-	result = &Extraction{Duration: duration, HasAudio: audio, AudioStatus: "none", ContentHash: hex.EncodeToString(h.Sum(nil)), dir: dir, Coverage: Coverage{Partial: true, AudioStatus: "none", Limitations: []string{"Sparse uniform visual samples; intervening events may be missed.", "Frame timestamps are requested seek positions, not exact decoded presentation timestamps."}}}
-	for _, ts := range sampleTimes(duration, interval, c.MaxFrames) {
-		args := []string{"-nostdin", "-v", "error", "-threads", "1", "-ss", strconv.FormatFloat(ts, 'f', 6, 64)}
-		args = append(args, mediaInputArgs(snapshot)...)
-		args = append(args, "-map", fmt.Sprintf("0:%d", index), "-an", "-sn", "-dn", "-frames:v", "1", "-vf", "scale='min(768,iw)':'min(768,ih)':force_original_aspect_ratio=decrease", "-threads", "1", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "pipe:1")
-		data, runErr := runLocal(ctx, c.FFmpegPath, dir, 2<<20, args...)
-		if runErr != nil {
-			if ctx.Err() != nil {
-				return nil, ctx.Err()
-			}
-			result.Coverage.Limitations = append(result.Coverage.Limitations, "A requested frame could not be decoded.")
-			continue
+	args = []string{"-v", "error", "-threads", "1"}
+	args = append(args, mediaInputArgs(snapshot)...)
+	args = append(args, "-select_streams", strconv.Itoa(index), "-show_frames", "-show_entries", "frame=best_effort_timestamp_time:frame_side_data=", "-of", "json")
+	raw, err = runLocal(ctx, c.FFprobePath, dir, 8<<20, args...)
+	if err != nil {
+		return nil, fmt.Errorf("enumerate decoded endpoints: %w", err)
+	}
+	pts, err := decodedFramePTS(raw, c.MaxDuration)
+	if err != nil {
+		return nil, err
+	}
+	indices, err := sampleFrameIndices(pts, c.MaxFrames)
+	if err != nil {
+		return nil, err
+	}
+	terms := make([]string, len(indices))
+	for i, n := range indices {
+		terms[i] = fmt.Sprintf("eq(n,%d)", n)
+	}
+	// A second sequential decode selects exact decoder ordinals, including the
+	// final delayed/B-frame emitted at EOF. No seeking, fps conversion, reverse
+	// filter or per-decoded-frame disk output. At most 16 selected JPEG files
+	// are written; prlimit caps each at 8 MiB, then admission requires <=2 MiB.
+	args = []string{"-nostdin", "-v", "error", "-xerror", "-threads", "1"}
+	args = append(args, mediaInputArgs(snapshot)...)
+	filter := "select='" + strings.Join(terms, "+") + "',scale='min(768,iw)':'min(768,ih)':force_original_aspect_ratio=decrease"
+	args = append(args, "-map", fmt.Sprintf("0:%d", index), "-an", "-sn", "-dn", "-vf", filter, "-vsync", "0", "-frames:v", strconv.Itoa(len(indices)), "-threads", "1", "-c:v", "mjpeg", "-q:v", "4", "-start_number", "0", "-f", "image2", filepath.Join(dir, "frame-%03d.jpg"))
+	if _, err = runLocal(ctx, c.FFmpegPath, dir, 1024, args...); err != nil {
+		return nil, fmt.Errorf("decode mandatory endpoints: %w", err)
+	}
+	result = &Extraction{Duration: duration, HasAudio: audio, AudioStatus: "none", ContentHash: hex.EncodeToString(h.Sum(nil)), dir: dir, Coverage: Coverage{Partial: true, AudioStatus: "none", Limitations: []string{"First and last decoded frames included; sparse uniform interior samples may miss intervening events.", "Frame timestamps are decoded best-effort presentation timestamps."}}}
+	for i, n := range indices {
+		path := filepath.Join(dir, fmt.Sprintf("frame-%03d.jpg", i))
+		info, statErr := os.Stat(path)
+		if statErr != nil || info.Size() <= 0 || info.Size() > 2<<20 {
+			return nil, errors.New("missing or oversized selected frame (mandatory endpoints required)")
+		}
+		data, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil, readErr
 		}
 		image, decodeErr := jpeg.DecodeConfig(bytes.NewReader(data))
 		if decodeErr != nil || image.Width > 768 || image.Height > 768 {
-			continue
+			return nil, errors.New("invalid selected frame (mandatory endpoints required)")
 		}
-		path := filepath.Join(dir, fmt.Sprintf("frame-%03d.jpg", len(result.Frames)))
-		if err = os.WriteFile(path, data, 0600); err != nil {
+		if err = os.Chmod(path, 0600); err != nil {
 			return nil, err
 		}
-		result.Frames = append(result.Frames, Frame{Timestamp: ts, Path: path})
-		result.Coverage.FrameTimestamps = append(result.Coverage.FrameTimestamps, ts)
-	}
-	if len(result.Frames) == 0 {
-		return nil, errors.New("no video frames decoded")
+		result.Frames = append(result.Frames, Frame{Timestamp: pts[n], Path: path})
+		result.Coverage.FrameTimestamps = append(result.Coverage.FrameTimestamps, pts[n])
 	}
 	if audio {
 		result.AudioStatus = "not_requested"

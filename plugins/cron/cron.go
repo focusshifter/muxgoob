@@ -292,7 +292,7 @@ func (p *CronPlugin) replyUsage(message *telebot.Message) {
 }
 
 func messageSenderIsBotOwner(message *telebot.Message) bool {
-	return message != nil && message.Sender != nil && registry.Config.OwnerUsername != "" && strings.EqualFold(message.Sender.Username, registry.Config.OwnerUsername)
+	return registry.IsPrivateOwnerMessage(message)
 }
 
 func parseJob(chatIDText, alias, expression, command string) (cronJob, error) {
@@ -375,6 +375,9 @@ func scheduledCommandText(command string) string {
 }
 
 func dispatchScheduledCommand(job cronJob) {
+	if !registry.ChatAllowed(context.Background(), job.ChatID) {
+		return
+	}
 	chat := &telebot.Chat{ID: job.ChatID}
 	if database.DB != nil {
 		var chatType, title, username, firstName, lastName sql.NullString
@@ -388,7 +391,7 @@ func dispatchScheduledCommand(job cronJob) {
 	registry.DispatchMessage(&telebot.Message{
 		Text:   scheduledCommandText(job.Command),
 		Chat:   chat,
-		Sender: &telebot.User{Username: registry.Config.OwnerUsername},
+		Sender: &telebot.User{ID: int(registry.Config.OwnerUserID), Username: registry.Config.OwnerUsername},
 	})
 }
 

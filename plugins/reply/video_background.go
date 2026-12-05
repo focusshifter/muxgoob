@@ -8,6 +8,7 @@ import (
 	"log"
 
 	"github.com/focusshifter/muxgoob/internal/videomedia"
+	"github.com/focusshifter/muxgoob/registry"
 )
 
 type automaticVideoWorker struct{ runner *videomedia.AnalysisJobRunner }
@@ -48,6 +49,9 @@ func (p *ReplyPlugin) Shutdown(ctx context.Context) {
 }
 
 func processAutomaticVideoAnalysis(ctx context.Context, db *sql.DB, j videomedia.AnalysisJob) error {
+	if !registry.ChatAllowed(ctx, j.ChatID) {
+		return videomedia.ErrAnalysisJobDisabled
+	}
 	src, e := readVideoSource(ctx, db, j.ChatID, j.MessageID)
 	if e != nil {
 		return videomedia.ErrAnalysisJobStale

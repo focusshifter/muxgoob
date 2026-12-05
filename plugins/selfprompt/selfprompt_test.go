@@ -69,6 +69,7 @@ func TestSelfPromptPlugin_Process(t *testing.T) {
 		registry.Config = originalConfig
 	}()
 	registry.Config.OwnerUsername = "test_user"
+	registry.Config.OwnerUserID = 789
 
 	// Setup mock bot with Reply and Send methods
 	mockBot := &testutils.MockBotWrapper{}
@@ -231,13 +232,9 @@ func TestSelfPromptPlugin_Process(t *testing.T) {
 		{
 			name: "!selfprompt force command",
 			message: &telebot.Message{
-				Text: "!selfprompt force",
-				Sender: &telebot.User{
-					Username: "test_user",
-				},
-				Chat: &telebot.Chat{
-					ID: 790,
-				},
+				Text:   "!selfprompt force 790",
+				Sender: &telebot.User{ID: 789, Username: "test_user"},
+				Chat:   &telebot.Chat{ID: 789, Type: telebot.ChatPrivate},
 			},
 			setup: func() {
 				mockBot.SendCalled = false
@@ -283,13 +280,9 @@ func TestSelfPromptPlugin_Process(t *testing.T) {
 		{
 			name: "!selfprompt enable command",
 			message: &telebot.Message{
-				Text: "!selfprompt enable",
-				Sender: &telebot.User{
-					Username: "test_user",
-				},
-				Chat: &telebot.Chat{
-					ID: 789,
-				},
+				Text:   "!selfprompt enable",
+				Sender: &telebot.User{ID: 789, Username: "test_user"},
+				Chat:   &telebot.Chat{ID: 789, Type: telebot.ChatPrivate},
 			},
 			setup: func() {
 				mockBot.SendCalled = false

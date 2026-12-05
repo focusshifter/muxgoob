@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/focusshifter/muxgoob/database"
+	"github.com/focusshifter/muxgoob/internal/fixupx"
 	"github.com/focusshifter/muxgoob/internal/openaicodex"
 	"github.com/focusshifter/muxgoob/internal/telegrammedia"
 	"github.com/focusshifter/muxgoob/internal/videomedia"
@@ -41,9 +42,10 @@ var completeVideoVision = realCompleteVideoVision
 var extractVideoFile = realExtractVideoFile
 
 type videoSource struct {
-	FileID, UniqueID string
-	Duration         int
-	Size             int64
+	FileID, UniqueID  string
+	PostURL, MediaURL string
+	Duration          int
+	Size              int64
 }
 type videoSettings struct {
 	Model, FFmpeg, FFprobe, Whisper, WhisperModel string
@@ -95,7 +97,7 @@ func (s videoSettings) version() string {
 		}
 		return fmt.Sprintf("%s:%d:%d", p, v.Size(), v.ModTime().UnixNano())
 	}
-	raw := strings.Join([]string{videomedia.PipelineVersion, "frames16-duration120-bytes20MiB-frame-indices-v2", s.Model, stat(s.Whisper), stat(s.WhisperModel), stat(s.FFmpeg), stat(s.FFprobe)}, "\n")
+	raw := strings.Join([]string{videomedia.PipelineVersion, "frames16-duration120-bytes20MiB-required-endpoints-v3", s.Model, stat(s.Whisper), stat(s.WhisperModel), stat(s.FFmpeg), stat(s.FFprobe)}, "\n")
 	sum := sha256.Sum256([]byte(raw))
 	return videomedia.PipelineVersion + ":" + hex.EncodeToString(sum[:])
 }
@@ -112,6 +114,11 @@ func videoSourceFromMessage(m *telebot.Message) (videoSource, bool) {
 		duration = m.VideoNote.Duration
 	}
 	if f == nil || f.FileID == "" {
+		if f == nil {
+			if links := fixupx.ExtractLinks(m); len(links) > 0 {
+				return videoSource{FileID: videomedia.LinkFileID(links[0]), UniqueID: videomedia.LinkUniqueID(links[0]), PostURL: links[0]}, true
+			}
+		}
 		return videoSource{}, false
 	}
 	u := f.FileUniqueID
@@ -166,6 +173,9 @@ func ensureVideoAnalysisInDB(parent context.Context, db *sql.DB, chatID int64, m
 func ensureVideoAnalysisWithPolicy(parent context.Context, db *sql.DB, chatID int64, messageID int, current *telebot.Message, allowAnalyze, automaticWorker bool) (*videomedia.Analysis, error) {
 	if db == nil {
 		return nil, errors.New("video database unavailable")
+	}
+	if allowAnalyze && !registry.ChatAllowed(parent, chatID) {
+		return nil, errors.New("chat access denied")
 	}
 	ctx, cancel := context.WithTimeout(parent, 150*time.Second)
 	defer cancel()
@@ -237,6 +247,12 @@ func ensureVideoAnalysisWithPolicy(parent context.Context, db *sql.DB, chatID in
 		return nil, e
 	}
 	defer os.RemoveAll(dir)
+	if src.PostURL != "" {
+		src, e = resolveFixupXVideo(ctx, db, chatID, messageID, src)
+		if e != nil {
+			return nil, e
+		}
+	}
 	input, hash, e := downloadVideoFile(ctx, src, dir)
 	if e != nil {
 		return nil, e
@@ -265,6 +281,9 @@ func ensureVideoAnalysisWithPolicy(parent context.Context, db *sql.DB, chatID in
 	if !extracted.HasAudio {
 		audioStatus = "no_audio"
 	}
+	if !registry.ChatAllowed(ctx, chatID) {
+		return nil, errors.New("chat access denied")
+	}
 	a, e := describeVideoFrames(ctx, settings.Model, extracted, transcript, audioStatus)
 	if e != nil {
 		return nil, e
@@ -290,6 +309,9 @@ func realExtractVideoFile(ctx context.Context, s videoSettings, input, dir strin
 
 // No signed Telegram URL, token or provider response body is returned in errors.
 func realDownloadVideoFile(ctx context.Context, src videoSource, dir string) (string, string, error) {
+	if src.PostURL != "" {
+		return fixupx.Download(ctx, src.MediaURL, dir, maxVideoBytes)
+	}
 	if registry.Bot == nil || registry.Bot.Bot == nil || registry.Bot.Token == "" {
 		return "", "", errors.New("Telegram video download unavailable")
 	}

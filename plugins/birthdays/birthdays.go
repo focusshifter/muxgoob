@@ -1,6 +1,7 @@
 package birthdays
 
 import (
+	"context"
 	"database/sql"
 	"log"
 	"math/rand"
@@ -181,6 +182,9 @@ func reloadBirthdayConfigs() error {
 }
 
 func checkTodaysBirthdays(message *telebot.Message) {
+	if message == nil || message.Chat == nil || !registry.ChatAllowed(context.Background(), message.Chat.ID) {
+		return
+	}
 	bot := registry.Bot
 	loc := registry.Config.TimeLoc
 	if loc == nil {

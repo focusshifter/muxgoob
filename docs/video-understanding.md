@@ -1,6 +1,9 @@
 # On-demand video understanding
 
-Telegram videos and video notes are persisted as media, not automatically watched.
+Telegram videos, video notes, native MP4 animations and MP4 documents are persisted
+as video media, not automatically watched. Ordinary non-video documents are not
+added to the reply pipeline. The original animation/document JSON is retained;
+unknown duration stays unknown until probing instead of being shown as zero.
 Existing mention/reply/command routing still decides whether Gooby responds. A
 model tool call may analyze a referenced video when the question requires it.
 

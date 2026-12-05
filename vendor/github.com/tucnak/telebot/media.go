@@ -99,6 +99,51 @@ type Document struct {
 	MIME      string `json:"mime_type"`
 }
 
+// UnmarshalJSON accepts both current and legacy Telegram thumbnail keys.
+func (d *Document) UnmarshalJSON(data []byte) error {
+	type document Document
+	var decoded struct {
+		document
+		Thumbnail *Photo `json:"thumbnail"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*d = Document(decoded.document)
+	if decoded.Thumbnail != nil {
+		d.Thumbnail = decoded.Thumbnail
+	}
+	return nil
+}
+
+// Animation represents a GIF or silent MPEG-4 animation.
+type Animation struct {
+	File
+	Width     int    `json:"width"`
+	Height    int    `json:"height"`
+	Duration  int    `json:"duration"`
+	MIME      string `json:"mime_type,omitempty"`
+	FileName  string `json:"file_name,omitempty"`
+	Thumbnail *Photo `json:"thumbnail,omitempty"`
+}
+
+// UnmarshalJSON also accepts the legacy Telegram thumb key.
+func (a *Animation) UnmarshalJSON(data []byte) error {
+	type animation Animation
+	var decoded struct {
+		animation
+		Thumb *Photo `json:"thumb"`
+	}
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*a = Animation(decoded.animation)
+	if a.Thumbnail == nil {
+		a.Thumbnail = decoded.Thumb
+	}
+	return nil
+}
+
 // Video object represents a video file.
 type Video struct {
 	File

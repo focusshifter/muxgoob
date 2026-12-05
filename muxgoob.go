@@ -12,6 +12,7 @@ import (
 	"github.com/tucnak/telebot"
 
 	"github.com/focusshifter/muxgoob/database"
+	"github.com/focusshifter/muxgoob/internal/telegrammedia"
 	"github.com/focusshifter/muxgoob/registry"
 
 	_ "github.com/focusshifter/muxgoob/plugins/admin"
@@ -94,8 +95,17 @@ func registerIncomingMessageHandlers(bot incomingMessageRegistrar) {
 	bot.Handle(telebot.OnText, handleIncomingMessage)
 	bot.Handle(telebot.OnPhoto, handleIncomingMessage)
 	bot.Handle(telebot.OnVideo, handleIncomingMessage)
+	bot.Handle(telebot.OnAnimation, handleIncomingVideoDocument)
+	bot.Handle(telebot.OnDocument, handleIncomingVideoDocument)
 	bot.Handle(telebot.OnVideoNote, handleIncomingMessage)
 	bot.Handle(telebot.OnEdited, handleEditedMessage)
+}
+
+// Document compatibility payloads must not enable ordinary document dispatch.
+func handleIncomingVideoDocument(message *telebot.Message) {
+	if telegrammedia.Video(message) != nil {
+		handleIncomingMessage(message)
+	}
 }
 
 // Edits refresh persisted identities for in-flight stale-result checks without

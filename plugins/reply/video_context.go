@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/focusshifter/muxgoob/internal/telegrammedia"
 	"github.com/focusshifter/muxgoob/internal/videomedia"
 	"github.com/tucnak/telebot"
 )
@@ -19,13 +20,13 @@ func videoContextCard(db *sql.DB, chatID int64, message *telebot.Message) string
 	}
 	var unique, file string
 	var duration int
-	if message.Video != nil {
-		unique, file, duration = message.Video.FileUniqueID, message.Video.FileID, message.Video.Duration
+	if video := telegrammedia.Video(message); video != nil {
+		unique, file, duration = video.FileUniqueID, video.FileID, video.Duration
 	}
 	if message.VideoNote != nil {
 		unique, file, duration = message.VideoNote.FileUniqueID, message.VideoNote.FileID, message.VideoNote.Duration
 	}
-	hasPayload := message.Video != nil || message.VideoNote != nil
+	hasPayload := telegrammedia.Video(message) != nil || message.VideoNote != nil
 	var storedUnique, storedFile string
 	var storedDuration int
 	if db != nil {
@@ -47,6 +48,10 @@ func videoContextCard(db *sql.DB, chatID int64, message *telebot.Message) string
 	}
 	ref := fmt.Sprintf("getVideoDetails(message_id=%d)", message.ID)
 	status := "анализ не выполнен"
+	durationText := "длительность неизвестна"
+	if duration > 0 {
+		durationText = fmt.Sprintf("%d с", duration)
+	}
 	// Both occurrence ACL and the current media identity must match. A stale
 	// occurrence for a subsequently edited message is not valid context.
 	if db != nil && unique != "" && unique == storedUnique && (file == "" || file == storedFile) {
@@ -57,6 +62,9 @@ func videoContextCard(db *sql.DB, chatID int64, message *telebot.Message) string
 			if json.Unmarshal([]byte(raw), &a) == nil {
 				if _, err := videomedia.EncodeAnalysis(a); err == nil {
 					status = a.Card(videomedia.Occurrence{ChatID: chatID, MessageID: message.ID, FileUniqueID: unique}).Summary
+					if duration <= 0 {
+						durationText = fmt.Sprintf("%g с", a.Duration)
+					}
 					if a.Coverage.Partial {
 						status += " (частичный анализ)"
 					}
@@ -64,7 +72,7 @@ func videoContextCard(db *sql.DB, chatID int64, message *telebot.Message) string
 			}
 		}
 	}
-	return fmt.Sprintf("[Видео, %d с; %s; %s]", duration, status, ref)
+	return fmt.Sprintf("[Видео, %s; %s; %s]", durationText, status, ref)
 }
 
 func appendVideoContext(text string, message *telebot.Message, chatID int64) string {

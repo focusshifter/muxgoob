@@ -1172,19 +1172,26 @@ func attachSearchVideoCard(db *sql.DB, chatID int64, r *searchMessageResult) {
 	}
 	r.MediaRef = fmt.Sprintf("getVideoDetails(message_id=%d)", r.MessageID)
 	status := "анализ не выполнен"
+	durationText := "длительность неизвестна"
+	if duration > 0 {
+		durationText = fmt.Sprintf("%d с", duration)
+	}
 	var raw string
 	if unique != "" && db.QueryRow(`SELECT c.analysis_json FROM video_analysis_occurrences o JOIN video_analysis_cache c ON c.content_hash=o.content_hash AND c.pipeline_version=o.pipeline_version WHERE o.chat_id=? AND o.message_id=? AND o.file_unique_id=? AND length(c.analysis_json)<=? ORDER BY c.created_at DESC,c.rowid DESC LIMIT 1`, chatID, r.MessageID, unique, videomedia.MaxAnalysisBytes).Scan(&raw) == nil {
 		var a videomedia.Analysis
 		if json.Unmarshal([]byte(raw), &a) == nil {
 			if _, err := videomedia.EncodeAnalysis(a); err == nil {
 				status = a.Card(videomedia.Occurrence{ChatID: chatID, MessageID: r.MessageID, FileUniqueID: unique}).Summary
+				if duration <= 0 {
+					durationText = fmt.Sprintf("%g с", a.Duration)
+				}
 				if a.Coverage.Partial {
 					status += " (частичный анализ)"
 				}
 			}
 		}
 	}
-	r.Text = strings.TrimSpace(r.Text + fmt.Sprintf("\n[Видео, %d с; %s; %s]", duration, status, r.MediaRef))
+	r.Text = strings.TrimSpace(r.Text + fmt.Sprintf("\n[Видео, %s; %s; %s]", durationText, status, r.MediaRef))
 }
 
 func resolveSenderName(username, firstName, lastName sql.NullString, senderID int64) string {

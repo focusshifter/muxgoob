@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 
+	"github.com/focusshifter/muxgoob/internal/telegrammedia"
 	"github.com/tucnak/telebot"
 )
 
@@ -30,7 +31,7 @@ func SaveReferencedVideoMessage(ctx context.Context, db *sql.DB, currentChatID i
 	if parent.Chat != nil && parent.Chat.ID != currentChatID {
 		return false, errors.New("referenced message belongs to another chat")
 	}
-	if parent.Video == nil && parent.VideoNote == nil {
+	if telegrammedia.Video(parent) == nil && parent.VideoNote == nil {
 		return false, nil
 	}
 	message := *parent
@@ -156,9 +157,8 @@ func saveMessage(ctx context.Context, db *sql.DB, message *telebot.Message, inse
 		}
 	}
 
-	if message.Video != nil {
-		video := message.Video
-		if err := insertVideoMedia(ctx, tx, message, "video", video.File, video.Width, video.Height, video.Duration, video.MIME, video.Thumbnail, video); err != nil {
+	if video := telegrammedia.Video(message); video != nil {
+		if err := insertVideoMedia(ctx, tx, message, "video", video.File, video.Width, video.Height, video.Duration, video.MIME, video.Thumbnail, telegrammedia.VideoSource(message)); err != nil {
 			return false, err
 		}
 	}

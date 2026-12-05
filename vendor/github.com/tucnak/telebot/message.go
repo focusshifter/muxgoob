@@ -69,6 +69,9 @@ type Message struct {
 	// For a gneral file, information about it.
 	Document *Document `json:"document"`
 
+	// For a GIF or silent MPEG-4 animation, information about it.
+	Animation *Animation `json:"animation,omitempty"`
+
 	// For a photo, all available sizes (thumbnails).
 	Photo *Photo `json:"photo"`
 

@@ -85,14 +85,13 @@ type Update struct {
 //
 // Example:
 //
-//     b.handle("/help", func (m *tb.Message) {})
-//     b.handle(tb.OnEdited, func (m *tb.Message) {})
-//     b.handle(tb.OnQuery, func (q *tb.Query) {})
+//	b.handle("/help", func (m *tb.Message) {})
+//	b.handle(tb.OnEdited, func (m *tb.Message) {})
+//	b.handle(tb.OnQuery, func (q *tb.Query) {})
 //
-//     // make a hook for one of your preserved (by-pointer)
-//     // inline buttons.
-//     b.handle(&inlineButton, func (c *tb.Callback) {})
-//
+//	// make a hook for one of your preserved (by-pointer)
+//	// inline buttons.
+//	b.handle(&inlineButton, func (c *tb.Callback) {})
 func (b *Bot) Handle(endpoint interface{}, handler interface{}) {
 	switch end := endpoint.(type) {
 	case string:
@@ -361,6 +360,12 @@ func (b *Bot) handleMedia(m *Message) bool {
 		return true
 	}
 
+	// Telegram may include the same animation as a compatibility document.
+	if m.Animation != nil {
+		b.handle(OnAnimation, m)
+		return true
+	}
+
 	if m.Document != nil {
 		b.handle(OnDocument, m)
 		return true
@@ -408,14 +413,15 @@ func (b *Bot) Stop() {
 // some Sendable (or string!) and optional send options.
 //
 // Note: since most arguments are of type interface{}, make sure to pass
-//       them by-pointer, NOT by-value, which will result in a panic.
+//
+//	them by-pointer, NOT by-value, which will result in a panic.
 //
 // What is a send option exactly? It can be one of the following types:
 //
-//     - *SendOptions (the actual object accepted by Telegram API)
-//     - *ReplyMarkup (a component of SendOptions)
-//     - Option (a shorcut flag for popular options)
-//     - ParseMode (HTML, Markdown, etc)
+//   - *SendOptions (the actual object accepted by Telegram API)
+//   - *ReplyMarkup (a component of SendOptions)
+//   - Option (a shorcut flag for popular options)
+//   - ParseMode (HTML, Markdown, etc)
 //
 // This function will panic upon unsupported payloads and options!
 func (b *Bot) Send(to Recipient, what interface{}, options ...interface{}) (*Message, error) {
@@ -563,12 +569,11 @@ func (b *Bot) Forward(to Recipient, what *Message, options ...interface{}) (*Mes
 //
 // Use cases:
 //
-//     b.Edit(msg, msg.Text, newMarkup)
-//     b.Edit(msg, "new <b>text</b>", tb.ModeHTML)
+//	b.Edit(msg, msg.Text, newMarkup)
+//	b.Edit(msg, "new <b>text</b>", tb.ModeHTML)
 //
-//     // Edit live location:
-//     b.Edit(liveMsg, tb.Location{42.1337, 69.4242})
-//
+//	// Edit live location:
+//	b.Edit(liveMsg, tb.Location{42.1337, 69.4242})
 func (b *Bot) Edit(message Editable, what interface{}, options ...interface{}) (*Message, error) {
 	messageID, chatID := message.MessageSig()
 	// TODO: add support for inline messages (chatID = 0)
@@ -631,14 +636,13 @@ func (b *Bot) EditCaption(originalMsg Editable, caption string) (*Message, error
 // Delete removes the message, including service messages,
 // with the following limitations:
 //
-//     * A message can only be deleted if it was sent less than 48 hours ago.
-//     * Bots can delete outgoing messages in groups and supergroups.
-//     * Bots granted can_post_messages permissions can delete outgoing
-//       messages in channels.
-//     * If the bot is an administrator of a group, it can delete any message there.
-//     * If the bot has can_delete_messages permission in a supergroup or a
-//       channel, it can delete any message there.
-//
+//   - A message can only be deleted if it was sent less than 48 hours ago.
+//   - Bots can delete outgoing messages in groups and supergroups.
+//   - Bots granted can_post_messages permissions can delete outgoing
+//     messages in channels.
+//   - If the bot is an administrator of a group, it can delete any message there.
+//   - If the bot has can_delete_messages permission in a supergroup or a
+//     channel, it can delete any message there.
 func (b *Bot) Delete(message Editable) error {
 	messageID, chatID := message.MessageSig()
 
@@ -698,9 +702,8 @@ func (b *Bot) Answer(query *Query, response *QueryResponse) error {
 //
 // Example:
 //
-//		bot.Respond(c)
-//		bot.Respond(c, response)
-//
+//	bot.Respond(c)
+//	bot.Respond(c, response)
 func (b *Bot) Respond(callback *Callback, responseOptional ...*CallbackResponse) error {
 	var response *CallbackResponse
 	if responseOptional == nil {

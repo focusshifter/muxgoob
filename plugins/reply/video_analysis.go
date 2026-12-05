@@ -23,6 +23,7 @@ import (
 
 	"github.com/focusshifter/muxgoob/database"
 	"github.com/focusshifter/muxgoob/internal/openaicodex"
+	"github.com/focusshifter/muxgoob/internal/telegrammedia"
 	"github.com/focusshifter/muxgoob/internal/videomedia"
 	"github.com/focusshifter/muxgoob/registry"
 	openai "github.com/sashabaranov/go-openai"
@@ -84,9 +85,9 @@ func videoPipelineVersion(chatID int64) string { return getVideoSettings(chatID)
 func videoSourceFromMessage(m *telebot.Message) (videoSource, bool) {
 	var f *telebot.File
 	var duration int
-	if m != nil && m.Video != nil {
-		f = &m.Video.File
-		duration = m.Video.Duration
+	if video := telegrammedia.Video(m); video != nil {
+		f = &video.File
+		duration = video.Duration
 	} else if m != nil && m.VideoNote != nil {
 		f = &m.VideoNote.File
 		duration = m.VideoNote.Duration

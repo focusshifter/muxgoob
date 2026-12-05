@@ -48,6 +48,21 @@ func videoContextCard(db *sql.DB, chatID int64, message *telebot.Message) string
 	}
 	ref := fmt.Sprintf("getVideoDetails(message_id=%d)", message.ID)
 	status := "анализ не выполнен"
+	if db != nil && file != "" {
+		var phase string
+		if db.QueryRow(`SELECT status FROM video_analysis_jobs WHERE chat_id=? AND message_id=? AND file_id=?`, chatID, message.ID, file).Scan(&phase) == nil {
+			switch phase {
+			case "pending":
+				status = "в очереди на разбор"
+			case "running":
+				status = "разбирается"
+			case "failed":
+				status = "разбор не удался"
+			case "skipped":
+				status = "авторазбор пропущен"
+			}
+		}
+	}
 	durationText := "длительность неизвестна"
 	if duration > 0 {
 		durationText = fmt.Sprintf("%d с", duration)

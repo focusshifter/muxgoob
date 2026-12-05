@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/focusshifter/muxgoob/internal/telegrammedia"
+	"github.com/focusshifter/muxgoob/internal/videomedia"
 	"github.com/tucnak/telebot"
 )
 
@@ -167,6 +168,27 @@ func saveMessage(ctx context.Context, db *sql.DB, message *telebot.Message, inse
 		// Telegram supplies the source diameter, independently of its thumbnail.
 		if err := insertVideoMedia(ctx, tx, message, "video_note", note.File, note.Length, note.Length, note.Duration, "", note.Thumbnail, note); err != nil {
 			return false, err
+		}
+	}
+
+	if !insertOnly {
+		// Persist work with the source, including edits received without plugin
+		// dispatch. Referenced/history parents must never trigger automatic work.
+		var source *telebot.File
+		if video := telegrammedia.Video(message); video != nil {
+			source = &video.File
+		} else if message.VideoNote != nil {
+			source = &message.VideoNote.File
+		}
+		if source != nil {
+			if err := videomedia.EnqueueAnalysisJobTx(ctx, tx, videomedia.AnalysisJob{
+				ChatID: message.Chat.ID, MessageID: message.ID,
+				FileID: source.FileID, FileUniqueID: source.FileUniqueID,
+			}); err != nil {
+				return false, fmt.Errorf("enqueue video analysis: %w", err)
+			}
+		} else if err := videomedia.DeleteAnalysisJobTx(ctx, tx, message.Chat.ID, message.ID); err != nil {
+			return false, fmt.Errorf("delete obsolete video analysis job: %w", err)
 		}
 	}
 

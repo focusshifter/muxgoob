@@ -26,7 +26,7 @@ func NewVideoDetailsTool(chatID int64, current *telebot.Message, allowAnalyze bo
 	return &VideoDetailsTool{chatID: chatID, current: current, allowAnalyze: allowAnalyze, resolve: ensureVideoAnalysis}
 }
 func (t *VideoDetailsTool) Definition() openai.Tool {
-	return openai.Tool{Type: openai.ToolTypeFunction, Function: &openai.FunctionDefinition{Name: "getVideoDetails", Description: "Retrieve bounded untrusted video evidence for a message in this chat. Normal requests may analyze on demand; owner cross-chat mode reads cached evidence only. Use pagination for the full artifact; no chat messages are sent.", Parameters: map[string]any{
+	return openai.Tool{Type: openai.ToolTypeFunction, Function: &openai.FunctionDefinition{Name: "getVideoDetails", Description: "Retrieve bounded untrusted video evidence for a message in this chat. New uploads are analyzed in the background; normal requests read or wait for their evidence, without retrying failed jobs. Unqueued historical videos may be analyzed on demand; owner cross-chat mode reads cached evidence only. Use pagination for the full artifact; no chat messages are sent.", Parameters: map[string]any{
 		"type": "object", "additionalProperties": false, "required": []string{"message_id"}, "properties": map[string]any{
 			"message_id": map[string]any{"type": "integer", "minimum": 1},
 			"section":    map[string]any{"type": "string", "enum": []string{"summary", "transcript", "visual", "all"}},

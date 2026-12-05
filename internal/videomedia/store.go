@@ -33,7 +33,10 @@ func EnsureSchema(db *sql.DB) error {
  PRIMARY KEY(chat_id,message_id,file_unique_id,pipeline_version),
  FOREIGN KEY(content_hash,pipeline_version) REFERENCES video_analysis_cache(content_hash,pipeline_version));
  CREATE INDEX IF NOT EXISTS idx_video_occurrences_chat_file ON video_analysis_occurrences(chat_id,file_unique_id,pipeline_version);`)
-	return err
+	if err != nil {
+		return err
+	}
+	return EnsureAnalysisJobs(db)
 }
 func validateHash(hash string) error {
 	if len(hash) != 64 || strings.ToLower(hash) != hash {

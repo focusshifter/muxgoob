@@ -1,11 +1,32 @@
-# On-demand video understanding
+# Automatic video understanding
 
-Telegram videos, video notes, native MP4 animations and MP4 documents are persisted
-as video media, not automatically watched. Ordinary non-video documents are not
+Telegram videos, video notes, native MP4 animations and MP4 documents are
+queued for automatic background analysis as part of durable receipt, even with
+no caption, mention, question or reply. The existing video-analysis enable flag
+and per-chat overrides govern this work. Ordinary non-video documents are not
 added to the reply pipeline. The original animation/document JSON is retained;
 unknown duration stays unknown until probing instead of being shown as zero.
-Existing mention/reply/command routing still decides whether Gooby responds. A
-model tool call may analyze a referenced video when the question requires it.
+
+Analysis does not send a chat reply by itself: existing mention/reply/command
+routing still decides whether Gooby responds. `getVideoDetails` retrieves the
+prepared artifact, and can still analyze a missing artifact on explicit demand.
+
+## Durable background processing
+
+Message/media persistence and job enqueue share one SQLite transaction. One
+background worker processes the durable queue without blocking the chat FIFO.
+Duplicates and caption-only edits do not reset completed or failed work; replacing
+media queues its new identity, and replacing it with text/non-video removes the
+job. Old in-flight completions cannot overwrite the replacement job. On restart,
+interrupted jobs become pending; graceful shutdown drains the current job.
+Ordinary failures are recorded once, not retried until a lucky model output.
+Detail-tool calls wait for pending/running automatic work and cannot rerun its
+failed/skipped jobs; unqueued historical media retain explicit on-demand analysis.
+Cards expose pending/running/failed status until a completed artifact is available.
+
+Only newly received/replaced media are queued: startup does not bulk-analyze the
+archive, and merely materializing a referenced historical parent does not enqueue
+background work. Explicit detail requests retain their existing scoped behavior.
 
 ## Small context, retrievable evidence
 

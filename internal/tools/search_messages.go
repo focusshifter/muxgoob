@@ -1172,6 +1172,21 @@ func attachSearchVideoCard(db *sql.DB, chatID int64, r *searchMessageResult) {
 	}
 	r.MediaRef = fmt.Sprintf("getVideoDetails(message_id=%d)", r.MessageID)
 	status := "анализ не выполнен"
+	if file != "" {
+		var phase string
+		if db.QueryRow(`SELECT status FROM video_analysis_jobs WHERE chat_id=? AND message_id=? AND file_id=?`, chatID, r.MessageID, file).Scan(&phase) == nil {
+			switch phase {
+			case "pending":
+				status = "в очереди на разбор"
+			case "running":
+				status = "разбирается"
+			case "failed":
+				status = "разбор не удался"
+			case "skipped":
+				status = "авторазбор пропущен"
+			}
+		}
+	}
 	durationText := "длительность неизвестна"
 	if duration > 0 {
 		durationText = fmt.Sprintf("%d с", duration)

@@ -50,11 +50,13 @@ type videoSettings struct {
 	Enabled                                       bool
 }
 
-func getVideoSettings(chatID int64) videoSettings {
+func getVideoSettings(chatID int64) videoSettings { return getVideoSettingsInDB(database.DB, chatID) }
+
+func getVideoSettingsInDB(db *sql.DB, chatID int64) videoSettings {
 	c := registry.Config
 	enabled := strconv.FormatBool(c.VideoAnalysisEnabled)
-	enabled = registry.GetPluginSetting(&chatID, "reply", "video_analysis_enabled", enabled)
-	model := registry.GetPluginSetting(&chatID, "reply", "video_analysis_model", c.VideoAnalysisModel)
+	enabled = videoSettingInDB(db, chatID, "video_analysis_enabled", enabled)
+	model := videoSettingInDB(db, chatID, "video_analysis_model", c.VideoAnalysisModel)
 	if strings.TrimSpace(model) == "" {
 		model = defaultVideoModel
 	}
@@ -67,6 +69,23 @@ func getVideoSettings(chatID int64) videoSettings {
 	}
 	return videoSettings{Model: model, FFmpeg: ffmpeg, FFprobe: ffprobe, Whisper: c.VideoWhisperPath, WhisperModel: c.VideoWhisperModelPath, Enabled: enabled == "true"}
 }
+
+// Preserve chat -> global -> configuration precedence on the captured pool.
+func videoSettingInDB(db *sql.DB, chatID int64, key, fallback string) string {
+	if db == nil {
+		return fallback
+	}
+	var value string
+	e := db.QueryRow(`SELECT value FROM plugin_settings WHERE plugin_name='reply' AND key=? AND chat_id=?`, key, chatID).Scan(&value)
+	if e == sql.ErrNoRows {
+		e = db.QueryRow(`SELECT value FROM plugin_settings WHERE plugin_name='reply' AND key=? AND chat_id IS NULL`, key).Scan(&value)
+	}
+	if e != nil {
+		return fallback
+	}
+	return value
+}
+
 func (s videoSettings) version() string {
 	// Model file metadata invalidates partial/missing-ASR caches when provisioned.
 	stat := func(p string) string {
@@ -128,8 +147,8 @@ func readVideoSource(ctx context.Context, db *sql.DB, chatID int64, messageID in
 	return s, nil
 }
 
-func checkVideoSourceCurrent(ctx context.Context, chatID int64, messageID int, src videoSource) error {
-	latest, e := readVideoSource(ctx, sqliteDb, chatID, messageID)
+func checkVideoSourceCurrent(ctx context.Context, db *sql.DB, chatID int64, messageID int, src videoSource) error {
+	latest, e := readVideoSource(ctx, db, chatID, messageID)
 	if e != nil || latest.FileID != src.FileID || latest.UniqueID != src.UniqueID {
 		return errors.New("video message changed during analysis; retry its current version")
 	}
@@ -137,7 +156,15 @@ func checkVideoSourceCurrent(ctx context.Context, chatID int64, messageID int, s
 }
 
 func ensureVideoAnalysis(parent context.Context, chatID int64, messageID int, current *telebot.Message, allowAnalyze bool) (*videomedia.Analysis, error) {
-	if sqliteDb == nil {
+	return ensureVideoAnalysisInDB(parent, sqliteDb, chatID, messageID, current, allowAnalyze)
+}
+
+func ensureVideoAnalysisInDB(parent context.Context, db *sql.DB, chatID int64, messageID int, current *telebot.Message, allowAnalyze bool) (*videomedia.Analysis, error) {
+	return ensureVideoAnalysisWithPolicy(parent, db, chatID, messageID, current, allowAnalyze, false)
+}
+
+func ensureVideoAnalysisWithPolicy(parent context.Context, db *sql.DB, chatID int64, messageID int, current *telebot.Message, allowAnalyze, automaticWorker bool) (*videomedia.Analysis, error) {
+	if db == nil {
 		return nil, errors.New("video database unavailable")
 	}
 	ctx, cancel := context.WithTimeout(parent, 150*time.Second)
@@ -149,21 +176,21 @@ func ensureVideoAnalysis(parent context.Context, chatID int64, messageID int, cu
 		for _, m := range []*telebot.Message{current, current.ReplyTo} {
 			if m != nil && m.ID == messageID {
 				if _, ok := videoSourceFromMessage(m); ok && allowAnalyze {
-					if _, e := database.SaveReferencedVideoMessage(ctx, sqliteDb, chatID, m); e != nil {
+					if _, e := database.SaveReferencedVideoMessage(ctx, db, chatID, m); e != nil {
 						return nil, e
 					}
 				}
 			}
 		}
 	}
-	src, e := readVideoSource(ctx, sqliteDb, chatID, messageID)
+	src, e := readVideoSource(ctx, db, chatID, messageID)
 	if e != nil {
 		return nil, e
 	}
 	occurrence := videomedia.Occurrence{ChatID: chatID, MessageID: messageID, FileUniqueID: src.UniqueID}
-	store := videomedia.NewStore(sqliteDb)
+	store := videomedia.NewStore(db)
 	if a, e := store.GetLatestForMessage(ctx, occurrence); e == nil {
-		if e = checkVideoSourceCurrent(ctx, chatID, messageID, src); e != nil {
+		if e = checkVideoSourceCurrent(ctx, db, chatID, messageID, src); e != nil {
 			return nil, e
 		}
 		return a, nil
@@ -173,7 +200,12 @@ func ensureVideoAnalysis(parent context.Context, chatID int64, messageID int, cu
 	if !allowAnalyze {
 		return nil, errors.New("video has not been analyzed; this read-only request cannot start processing")
 	}
-	settings := getVideoSettings(chatID)
+	if !automaticWorker {
+		if a, matched, e := waitForAutomaticVideo(ctx, db, occurrence, src); matched || e != nil {
+			return a, e
+		}
+	}
+	settings := getVideoSettingsInDB(db, chatID)
 	version := settings.version()
 	if !settings.Enabled {
 		return nil, errors.New("video analysis is disabled")
@@ -191,7 +223,7 @@ func ensureVideoAnalysis(parent context.Context, chatID int64, messageID int, cu
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
-	if e = checkVideoSourceCurrent(ctx, chatID, messageID, src); e != nil {
+	if e = checkVideoSourceCurrent(ctx, db, chatID, messageID, src); e != nil {
 		return nil, e
 	}
 	// An identical occurrence may have completed while this request queued.
@@ -211,7 +243,7 @@ func ensureVideoAnalysis(parent context.Context, chatID int64, messageID int, cu
 	}
 	// A fresh occurrence must establish equality from actual downloaded bytes.
 	if a, e := store.GetByContentHash(ctx, hash, version); e == nil {
-		if e = checkVideoSourceCurrent(ctx, chatID, messageID, src); e != nil {
+		if e = checkVideoSourceCurrent(ctx, db, chatID, messageID, src); e != nil {
 			return nil, e
 		}
 		if e = store.SaveOccurrence(ctx, occurrence, hash, version); e != nil {
@@ -238,7 +270,7 @@ func ensureVideoAnalysis(parent context.Context, chatID int64, messageID int, cu
 		return nil, e
 	}
 	a.PipelineVersion = version
-	if e = checkVideoSourceCurrent(ctx, chatID, messageID, src); e != nil {
+	if e = checkVideoSourceCurrent(ctx, db, chatID, messageID, src); e != nil {
 		return nil, e
 	}
 	if e = store.Save(ctx, occurrence, hash, *a); e != nil {

@@ -39,7 +39,7 @@ image_ai_size:
 image_prompt_provider: openai-codex
 image_prompt_model:
 image_prompt_mode: off
-# On-demand Telegram video/video-note analysis. No automatic analysis on receipt.
+# Automatic background analysis of newly received Telegram videos/notes/MP4 animations.
 # Frames -> Codex subscription only (no paid fallback); speech -> local whisper.cpp.
 # Enable only after provisioning ffmpeg, ffprobe, whisper-cli and multilingual weights.
 # Runtime overrides: reply.video_analysis_enabled and reply.video_analysis_model.

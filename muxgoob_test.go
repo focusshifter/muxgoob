@@ -9,6 +9,7 @@ import (
 	"github.com/tucnak/telebot"
 
 	"github.com/focusshifter/muxgoob/database"
+	"github.com/focusshifter/muxgoob/internal/videomedia"
 	"github.com/focusshifter/muxgoob/registry"
 	"github.com/focusshifter/muxgoob/utils/testutils"
 )
@@ -86,6 +87,9 @@ func createIncomingMessageSchema(t *testing.T, db *sql.DB) {
 	`)
 	if err != nil {
 		t.Fatalf("create schema: %v", err)
+	}
+	if err := videomedia.EnsureAnalysisJobs(db); err != nil {
+		t.Fatalf("create analysis jobs schema: %v", err)
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"testing"
 
+	"github.com/focusshifter/muxgoob/internal/videomedia"
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/tucnak/telebot"
 )
@@ -44,6 +45,10 @@ func setupMessageStoreTestDB(t *testing.T) *sql.DB {
 		);
 	`)
 	if err != nil {
+		db.Close()
+		t.Fatal(err)
+	}
+	if err := videomedia.EnsureAnalysisJobs(db); err != nil {
 		db.Close()
 		t.Fatal(err)
 	}

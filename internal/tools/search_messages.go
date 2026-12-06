@@ -86,12 +86,12 @@ func (t *SearchMessagesTool) Definition() openai.Tool {
 				"properties": map[string]any{
 					"query": map[string]any{
 						"type":        "string",
-						"description": "Main word, phrase, or topic to search for in chat history. Use the exact term when possible. May be omitted for media_type-only discovery.",
+						"description": "Main word, phrase, or topic to search for in chat history. Use the exact term when possible. Use an empty string for media_type-only discovery.",
 					},
 					"media_type": map[string]any{
 						"type":        "string",
-						"enum":        []string{"video", "video_note"},
-						"description": "Optional exact media type filter. Without query, discover captionless/unprocessed media in this chat; returns compact cards and references, never starts analysis.",
+						"enum":        []string{"", "video", "video_note"},
+						"description": "Optional exact media type filter; use an empty string for ordinary text search without a media filter. Without query, discover captionless/unprocessed media in this chat; returns compact cards and references, never starts analysis.",
 					},
 					"variants": map[string]any{
 						"type": "array",
@@ -118,7 +118,8 @@ func (t *SearchMessagesTool) Definition() openai.Tool {
 						"description": "Maximum number of results to return. Defaults to 20 and caps at 50.",
 					},
 				},
-				"anyOf": []any{map[string]any{"required": []string{"query"}}, map[string]any{"required": []string{"media_type"}}},
+				// Cross-field query-or-media validation belongs in Execute. Partial
+				// anyOf object branches are invalid for Codex strict tool schemas.
 			},
 		},
 	}

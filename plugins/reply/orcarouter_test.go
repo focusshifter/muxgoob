@@ -171,7 +171,7 @@ func testOrcaReplyToolLoop(t *testing.T, configured string) {
 		t.Fatalf("calls=%d", calls)
 	}
 	registry.Config.OrcarouterApiKey = ""
-	if got := askChatGptWithMode(msg, false, nil, false); got != "" {
+	if got := askChatGptWithMode(msg, false, nil, false); got != "Не удалось получить ответ от модели. Запрос завершён с ошибкой." {
 		t.Fatalf("unexpected missing-key reply=%q", got)
 	}
 	if calls != 2 {

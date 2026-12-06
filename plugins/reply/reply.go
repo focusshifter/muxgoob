@@ -2235,7 +2235,10 @@ func askChatGptWithMode(message *telebot.Message, memoryAdmin bool, mutationTrac
 			return "Сервис модели не вернул готовый ответ. Запрос завершён с ошибкой."
 		}
 		if imagePromptMode != "fallback" || !composerConfigured {
-			return ""
+			if (pollTool != nil && pollTool.WasSent()) || (imageTool != nil && imageTool.WasSent()) || (reactionTool != nil && reactionTool.WasSent()) {
+				return actionOnlyReplyToken
+			}
+			return "Не удалось получить ответ от модели. Запрос завершён с ошибкой."
 		}
 	}
 

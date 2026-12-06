@@ -781,6 +781,11 @@ func parseSSEWithCitationSink(body io.Reader, sink *citationSink) (openai.ChatCo
 			sink.capture([]byte(strings.TrimPrefix(line, "data: ")))
 		}
 		switch event.Type {
+		case "error":
+			if event.Error != nil && strings.TrimSpace(event.Error.Message) != "" {
+				return openai.ChatCompletionResponse{}, fmt.Errorf("codex backend error: %s", event.Error.Message)
+			}
+			return openai.ChatCompletionResponse{}, fmt.Errorf("codex backend returned an error event")
 		case "response.created":
 			response.ID = event.Response.ID
 			response.Object = "chat.completion"

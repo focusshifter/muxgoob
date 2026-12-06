@@ -4,7 +4,9 @@ A telegram bot made with [Telebot](https://github.com/tucnak/telebot), heavily i
 
 ## Owner cron commands
 
-Only the configured `owner_username` may manage jobs. Cron expressions use the global IANA `time_zone` in `config.yml` (for example `Europe/Moscow`), rather than the server's timezone. A scheduled command is dispatched to the target chat as if it were sent by the configured owner.
+Only the pinned numeric bot owner may manage jobs, from the owner's private chat. Cron expressions use the global IANA `time_zone` in `config.yml` (for example `Europe/Moscow`), rather than the server's timezone. A scheduled command is dispatched to the target chat as if it were sent by the configured owner.
+
+The owner can run an existing job immediately with `!cron run <alias>` in its target chat, or `!cron run <chat_id> <alias>` from the owner's private chat. For example, `!cron run serbia19` or `!cron run captain` in the group. Group administrators and other members cannot launch jobs; an owner command in a group cannot target another chat. The target must still pass the whitelist and bot-membership checks. A manual run queues the normal scheduled command once and does not edit the job or move its next automatic occurrence. The acknowledgement confirms queue admission, not model/image completion; a busy or shutting-down queue produces an error. Synthetic scheduled commands cannot recursively invoke `!cron run`.
 
 ```text
 !cron add <chat_id> "0 9 * * *" <alias> <command>

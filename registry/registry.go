@@ -159,9 +159,16 @@ func RegisterPlugin(p MuxPlugin) {
 // DispatchMessage queues an incoming or scheduled message. Messages in one chat
 // retain their arrival order; different chats and plugins may run concurrently.
 func DispatchMessage(message *telebot.Message) {
-	if err := defaultDispatcher.Dispatch(message); err != nil {
+	if err := DispatchMessageContext(context.Background(), message); err != nil {
 		log.Printf("[registry] Message dispatch rejected: %v", err)
 	}
+}
+
+// DispatchMessageContext queues work with a cancellable capacity wait. Plugin
+// handlers that enqueue more work must bound this wait to avoid a full-queue
+// deadlock while they themselves hold the current chat/worker.
+func DispatchMessageContext(ctx context.Context, message *telebot.Message) error {
+	return defaultDispatcher.DispatchContext(ctx, message)
 }
 
 // Shutdown stops plugins that own background workers and waits for in-flight

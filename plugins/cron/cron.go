@@ -3,6 +3,7 @@ package cron
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"log"
 	"regexp"
@@ -19,6 +20,7 @@ import (
 )
 
 var (
+	runCommand        = regexp.MustCompile(`^!cron\s+run\s+(?:(-?\d+)\s+)?([A-Za-z0-9_-]+)\s*$`)
 	addCommand        = regexp.MustCompile(`^!cron\s+add\s+(-?\d+)\s+"([^"]+)"\s+([A-Za-z0-9_-]+)\s+(.+?)\s*$`)
 	removeCommand     = regexp.MustCompile(`^!cron\s+remove\s+(-?\d+)\s+([A-Za-z0-9_-]+)\s*$`)
 	rescheduleCommand = regexp.MustCompile(`^!cron\s+reschedule\s+(-?\d+)\s+([A-Za-z0-9_-]+)\s+"([^"]+)"\s*$`)
@@ -95,6 +97,12 @@ func configuredLocation() *time.Location {
 
 func (p *CronPlugin) Process(message *telebot.Message) {
 	if message == nil || message.Chat == nil || message.Sender == nil || !strings.HasPrefix(message.Text, "!cron") {
+		return
+	}
+	// Execution may be requested by the numeric owner in the current admitted
+	// group; editing schedules and cross-chat administration remain private.
+	if runCommand.MatchString(message.Text) {
+		p.handleRun(message, runCommand.FindStringSubmatch(message.Text))
 		return
 	}
 	if !messageSenderIsBotOwner(message) {
@@ -288,7 +296,7 @@ func (p *CronPlugin) reply(message *telebot.Message, text string) {
 }
 
 func (p *CronPlugin) replyUsage(message *telebot.Message) {
-	p.reply(message, "Usage:\n!cron add <chat_id> \"0 9 * * *\" <alias> <command>\n!cron list [chat_id]\n!cron remove <chat_id> <alias>\n!cron reschedule <chat_id> <alias> \"0 10 * * *\"\n!cron update <chat_id> <alias> <command>\nSchedules use config time_zone: "+configuredLocation().String())
+	p.reply(message, "Usage:\n!cron add <chat_id> \"0 9 * * *\" <alias> <command>\n!cron run [chat_id] <alias>\n!cron list [chat_id]\n!cron remove <chat_id> <alias>\n!cron reschedule <chat_id> <alias> \"0 10 * * *\"\n!cron update <chat_id> <alias> <command>\nSchedules use config time_zone: "+configuredLocation().String())
 }
 
 func messageSenderIsBotOwner(message *telebot.Message) bool {
@@ -375,8 +383,14 @@ func scheduledCommandText(command string) string {
 }
 
 func dispatchScheduledCommand(job cronJob) {
-	if !registry.ChatAllowed(context.Background(), job.ChatID) {
-		return
+	if err := enqueueScheduledCommand(context.Background(), job); err != nil && !errors.Is(err, registry.ErrChatNotAllowed) {
+		log.Printf("[cron] Failed to dispatch %d/%s: %v", job.ChatID, job.Alias, err)
+	}
+}
+
+func enqueueScheduledCommand(ctx context.Context, job cronJob) error {
+	if !registry.ChatAllowed(ctx, job.ChatID) {
+		return registry.ErrChatNotAllowed
 	}
 	chat := &telebot.Chat{ID: job.ChatID}
 	if database.DB != nil {
@@ -388,7 +402,7 @@ func dispatchScheduledCommand(job cronJob) {
 		chat.Type = telebot.ChatType(chatType.String)
 		chat.Title, chat.Username, chat.FirstName, chat.LastName = title.String, username.String, firstName.String, lastName.String
 	}
-	registry.DispatchMessage(&telebot.Message{
+	return registry.DispatchMessageContext(ctx, &telebot.Message{
 		Text:   scheduledCommandText(job.Command),
 		Chat:   chat,
 		Sender: &telebot.User{ID: int(registry.Config.OwnerUserID), Username: registry.Config.OwnerUsername},

@@ -17,6 +17,8 @@ type SearchOptions struct {
 	After, Before           int64
 	ExcludeMessageID, Limit int
 	Oldest                  bool
+	AllPatterns             bool
+	PreferPhrase            string
 }
 
 // Search filters delivered artifacts in SQL before ordering and limiting. Search
@@ -57,13 +59,23 @@ func Search(ctx context.Context, db *sql.DB, chatID int64, opt SearchOptions) ([
 			pattern = strings.ToLower(pattern)
 			args = append(args, pattern, pattern)
 		}
-		query += ` AND (` + strings.Join(clauses, ` OR `) + `)`
+		joiner := " OR "
+		if opt.AllPatterns {
+			joiner = " AND "
+		}
+		query += ` AND (` + strings.Join(clauses, joiner) + `)`
 	}
 	direction := " DESC"
 	if opt.Oldest {
 		direction = " ASC"
 	}
-	query += ` ORDER BY g.created_at` + direction + `, g.id` + direction + `, m.message_id` + direction + ` LIMIT ?`
+	orderPrefix := ""
+	if opt.PreferPhrase != "" && !opt.Oldest {
+		orderPrefix = `(instr(g.prompt_search, ?) > 0 OR instr(g.revised_prompt_search, ?) > 0) DESC, `
+		phrase := strings.ToLower(opt.PreferPhrase)
+		args = append(args, phrase, phrase)
+	}
+	query += ` ORDER BY ` + orderPrefix + `g.created_at` + direction + `, g.id` + direction + `, m.message_id` + direction + ` LIMIT ?`
 	args = append(args, limit)
 	rows, err := db.QueryContext(ctx, query, args...)
 	if err != nil {

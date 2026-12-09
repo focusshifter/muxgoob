@@ -25,9 +25,9 @@ func TestCodexFullReplyToolsLive(t *testing.T) {
 	}
 	m := &telebot.Message{ID: 1, Chat: &telebot.Chat{ID: 321}}
 	bounds := chattools.NewChatHistoryBoundsTool(db, 321)
-	tools := []chattools.Tool{NewVideoDetailsTool(321, m, true), chattools.NewFetchUsersTool(db, 321), bounds, chattools.NewSearchMessagesTool(db, 321, 1), chattools.NewGetUserFactsTool(db, 321), chattools.NewRememberChatLoreTool(db, 321), chattools.NewRememberPersonFactTool(db, 321), chattools.NewRememberAppearanceTool(db, 321), chattools.NewAddPossiblePlanTool(db, 321), chattools.NewRememberDecisionTool(db, 321), chattools.NewListMemoriesTool(db, 321), chattools.NewSearchMemoriesTool(db, 321), chattools.NewCompletePlanTool(db, 321), chattools.NewArchiveMemoryTool(db, 321), chattools.NewSupersedeMemoryTool(db, 321), chattools.NewRememberTopicTool(db, 321), chattools.NewForgetTopicTool(db, 321), chattools.NewSendPollTool(321), chattools.NewReactToMessageTool(m), chattools.NewGenerateImageTool(321)}
+	tools := []chattools.Tool{NewVideoDetailsTool(321, m, true), NewImageGenerationDetailsTool(321, true), chattools.NewFetchUsersTool(db, 321), bounds, chattools.NewSearchMessagesTool(db, 321, 1), chattools.NewGetUserFactsTool(db, 321), chattools.NewRememberChatLoreTool(db, 321), chattools.NewRememberPersonFactTool(db, 321), chattools.NewRememberAppearanceTool(db, 321), chattools.NewAddPossiblePlanTool(db, 321), chattools.NewRememberDecisionTool(db, 321), chattools.NewListMemoriesTool(db, 321), chattools.NewSearchMemoriesTool(db, 321), chattools.NewCompletePlanTool(db, 321), chattools.NewArchiveMemoryTool(db, 321), chattools.NewSupersedeMemoryTool(db, 321), chattools.NewRememberTopicTool(db, 321), chattools.NewForgetTopicTool(db, 321), chattools.NewSendPollTool(321), chattools.NewReactToMessageTool(m), chattools.NewGenerateImageTool(321)}
 	defs := chattools.NewRegistry(tools...).Definitions()
-	if len(defs) != 20 {
+	if len(defs) != 21 {
 		t.Fatal(len(defs))
 	}
 	model := os.Getenv("GOOBY_CODEX_TOOLS_MODEL")

@@ -7,12 +7,13 @@ import (
 )
 
 type videoCardKey struct {
-	chatID               int64
-	messageID            int
-	source               videoSource
-	hasSource            bool
-	noteFile, noteUnique string
-	noteDuration         int
+	chatID                                               int64
+	messageID                                            int
+	source                                               videoSource
+	hasSource                                            bool
+	noteFile, noteUnique                                 string
+	noteDuration                                         int
+	photoFile, photoUnique, documentFile, documentUnique string
 }
 
 // Request-local only: edits, new completed analysis and policy changes are never
@@ -24,7 +25,7 @@ type requestVideoCards struct {
 }
 
 func newRequestVideoCards(db *sql.DB) *requestVideoCards {
-	return &requestVideoCards{cards: make(map[videoCardKey]string), render: func(chatID int64, m *telebot.Message) string { return videoContextCard(db, chatID, m) }}
+	return &requestVideoCards{cards: make(map[videoCardKey]string), render: func(chatID int64, m *telebot.Message) string { return combinedMediaContextCard(db, chatID, m) }}
 }
 func (c *requestVideoCards) card(chatID int64, m *telebot.Message) string {
 	if m == nil || m.ID <= 0 || chatID == 0 || (m.Chat != nil && m.Chat.ID != chatID) {
@@ -36,6 +37,14 @@ func (c *requestVideoCards) card(chatID int64, m *telebot.Message) string {
 		key.noteFile = m.VideoNote.FileID
 		key.noteUnique = m.VideoNote.FileUniqueID
 		key.noteDuration = m.VideoNote.Duration
+	}
+	if m.Photo != nil {
+		key.photoFile = m.Photo.FileID
+		key.photoUnique = m.Photo.FileUniqueID
+	}
+	if m.Document != nil {
+		key.documentFile = m.Document.FileID
+		key.documentUnique = m.Document.FileUniqueID
 	}
 	if s, found := c.cards[key]; found {
 		return s

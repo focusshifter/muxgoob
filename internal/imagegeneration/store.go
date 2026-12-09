@@ -58,6 +58,9 @@ func Save(ctx context.Context, db *sql.DB, record Record) (int64, error) {
 	if db == nil {
 		return 0, errors.New("image generation database is nil")
 	}
+	if record.ChatID == 0 || record.SourceMessageID < 0 || strings.TrimSpace(record.Prompt) == "" || record.CreatedAt < 0 {
+		return 0, errors.New("invalid image generation record")
+	}
 	if record.CreatedAt == 0 {
 		record.CreatedAt = time.Now().Unix()
 	}

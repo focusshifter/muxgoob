@@ -53,11 +53,12 @@ type searchMessagesArgs struct {
 }
 
 type searchMessageResult struct {
-	MessageID int    `json:"message_id"`
-	MediaRef  string `json:"media_ref,omitempty"`
-	Sender    string `json:"sender"`
-	Text      string `json:"text"`
-	Timestamp int64  `json:"timestamp"`
+	generationScore int
+	MessageID       int    `json:"message_id"`
+	MediaRef        string `json:"media_ref,omitempty"`
+	Sender          string `json:"sender"`
+	Text            string `json:"text"`
+	Timestamp       int64  `json:"timestamp"`
 }
 
 type searchMessagesResult struct {
@@ -90,8 +91,8 @@ func (t *SearchMessagesTool) Definition() openai.Tool {
 					},
 					"media_type": map[string]any{
 						"type":        "string",
-						"enum":        []string{"", "video", "video_note"},
-						"description": "Optional exact media type filter; use an empty string for ordinary text search without a media filter. Without query, discover captionless/unprocessed media in this chat; returns compact cards and references, never starts analysis.",
+						"enum":        []string{"", "video", "video_note", "generated_image"},
+						"description": "Optional exact media type filter; empty means no filter. generated_image searches or lists stored prompts of bot-generated images. Without query, discover media in this chat; returns compact cards and references, never starts analysis or generation.",
 					},
 					"variants": map[string]any{
 						"type": "array",
@@ -136,8 +137,8 @@ func (t *SearchMessagesTool) Execute(_ context.Context, args string) (string, er
 	}
 
 	parsedArgs.Query = strings.TrimSpace(parsedArgs.Query)
-	if parsedArgs.MediaType != "" && parsedArgs.MediaType != "video" && parsedArgs.MediaType != "video_note" {
-		return "", fmt.Errorf("invalid media_type %q: use video or video_note", parsedArgs.MediaType)
+	if parsedArgs.MediaType != "" && parsedArgs.MediaType != "video" && parsedArgs.MediaType != "video_note" && parsedArgs.MediaType != "generated_image" {
+		return "", fmt.Errorf("invalid media_type %q: use video, video_note, or generated_image", parsedArgs.MediaType)
 	}
 	if parsedArgs.Query == "" && parsedArgs.MediaType == "" {
 		return "", fmt.Errorf("query or media_type is required")
@@ -179,6 +180,7 @@ func (t *SearchMessagesTool) Execute(_ context.Context, args string) (string, er
 
 	for i := range results {
 		attachSearchVideoCard(t.db, t.chatID, &results[i])
+		attachSearchGenerationCard(t.db, t.chatID, &results[i])
 	}
 	return marshalJSON(searchMessagesResult{
 		Query:   parsedArgs.Query,
@@ -223,6 +225,9 @@ func searchMediaTypeFilter(types []string) string {
 // Media discovery is explicit and read-only; neither metadata nor reply routing
 // is used to infer a request to analyze a clip.
 func searchMessagesFiltered(db *sql.DB, chatID int64, exclude int, query string, variants []string, after, before int64, mode string, limit int, mediaType string) ([]searchMessageResult, error) {
+	if mediaType == "generated_image" {
+		return searchGeneratedImageMessages(db, chatID, exclude, query, variants, after, before, mode, limit), nil
+	}
 	if mediaType == "" {
 		return searchMessages(db, chatID, exclude, query, variants, after, before, mode, limit)
 	}
@@ -270,7 +275,7 @@ func searchMessages(db *sql.DB, chatID int64, excludeMessageID int, query string
 		if err != nil {
 			return nil, err
 		}
-		return mergeVideoSearchResults(db, chatID, excludeMessageID, query, variants, patterns, after, before, sortMode, finalLimit, results, mediaTypes...), nil
+		return mergeGenerationSearchResults(db, chatID, excludeMessageID, query, variants, patterns, after, before, sortMode, finalLimit, mergeVideoSearchResults(db, chatID, excludeMessageID, query, variants, patterns, after, before, sortMode, finalLimit, results, mediaTypes...), mediaTypes...), nil
 	}
 
 	results, err := searchMessagesWithFTS(db, chatID, excludeMessageID, query, variants, patterns, after, before, limit, mediaTypes...)
@@ -291,7 +296,7 @@ func searchMessages(db *sql.DB, chatID int64, excludeMessageID int, query string
 	if metadataErr == nil && len(metadataResults) > 0 {
 		results = mergeSearchResults(results, metadataResults, limit)
 	}
-	return mergeVideoSearchResults(db, chatID, excludeMessageID, query, variants, patterns, after, before, sortMode, finalLimit, results, mediaTypes...), nil
+	return mergeGenerationSearchResults(db, chatID, excludeMessageID, query, variants, patterns, after, before, sortMode, finalLimit, mergeVideoSearchResults(db, chatID, excludeMessageID, query, variants, patterns, after, before, sortMode, finalLimit, results, mediaTypes...), mediaTypes...), nil
 }
 
 func searchMessagesOldest(db *sql.DB, chatID int64, excludeMessageID int, query string, variants, patterns []string, after, before int64, limit int, mediaTypes ...string) ([]searchMessageResult, error) {

@@ -115,6 +115,7 @@ func (t *trackedMemoryMutationTool) Execute(ctx context.Context, args string) (s
 func memoryAdminTools(db *sql.DB, chatID int64, trackers ...*memoryMutationTracker) []chattools.Tool {
 	readOnly := []chattools.Tool{
 		NewVideoDetailsTool(chatID, nil, false),
+		NewImageGenerationDetailsTool(chatID, false),
 		chattools.NewFetchUsersTool(db, chatID),
 		chattools.NewChatHistoryBoundsTool(db, chatID),
 		// !su is synthetic: the owner's private message ID is not a target-chat message.
@@ -173,7 +174,7 @@ func appendImageGenerationToolIfEnabled(chatID int64, tools []chattools.Tool, to
 		imageParticipantLookupInstructions,
 		imageParticipantFactBindingInstructions,
 		"For a new image request, use only the active request as visual source unless the user explicitly asks for chat history, chat events, or chat participants. In that opt-in case, use only relevant factual text context; never carry over prior image prompts, generated images, captions, styles, or image metadata. Preserve all explicit visual constraints, especially composition, lighting, color grade, era, and negative constraints.",
-		"When using generateImage, never expose the internal image prompt. If a caption feels useful, pass a short related Telegram-style caption to the tool; otherwise leave the caption empty.",
+		"When using generateImage, do not dump its internal prompt unsolicited or use it as the caption. If the user later asks about the saved prompt or generation intent, retrieve it with getImageGenerationDetails and answer the actual question. If a caption feels useful, pass a short related Telegram-style caption to the tool; otherwise leave the caption empty.",
 		"After generateImage succeeds, do not send any follow-up confirmation text.",
 	)
 	return tools, toolSystemParts, imageTool
@@ -1898,6 +1899,7 @@ func imagePromptComposerSystemMessage(superAdminDirective string) string {
 		imageParticipantFactBindingInstructions,
 		"Preserve relevant supplied identity, scene, style, and composition details without inventing personal details.",
 		"Do not claim that an image was generated unless generateImage succeeds.",
+		imageGenerationHistoryInstructions,
 		"Do not try to bypass any image provider's safety controls; if the requested content cannot be generated, offer a brief allowed alternative.",
 	}
 	if superAdminDirective != "" {
@@ -1908,6 +1910,7 @@ func imagePromptComposerSystemMessage(superAdminDirective string) string {
 
 func imagePromptComposerRegistry(chatID int64, imageTool *chattools.GenerateImageTool) *chattools.Registry {
 	return chattools.NewRegistry(
+		NewImageGenerationDetailsTool(chatID, true),
 		chattools.NewFetchUsersTool(sqliteDb, chatID),
 		chattools.NewGetUserFactsTool(sqliteDb, chatID),
 		imageTool,
@@ -2058,6 +2061,7 @@ func askChatGptWithMode(message *telebot.Message, memoryAdmin bool, mutationTrac
 		pollTool = chattools.NewSendPollTool(message.Chat.ID)
 		tools = []chattools.Tool{
 			NewVideoDetailsTool(message.Chat.ID, message, true),
+			NewImageGenerationDetailsTool(message.Chat.ID, true),
 			chattools.NewFetchUsersTool(sqliteDb, message.Chat.ID),
 			chattools.NewChatHistoryBoundsTool(sqliteDb, message.Chat.ID),
 			chattools.NewSearchMessagesTool(sqliteDb, message.Chat.ID, message.ID),
@@ -2095,9 +2099,11 @@ func askChatGptWithMode(message *telebot.Message, memoryAdmin bool, mutationTrac
 	if !memoryAdmin && registry.GetImageGenerationEnabled(message.Chat.ID) {
 		tools, toolSystemParts, imageTool = appendImageGenerationToolIfEnabled(message.Chat.ID, tools, toolSystemParts)
 		if imageTool != nil {
+			imageTool.SetSourceMessageID(message.ID)
 			imageTool.SetOnStart(func() { reactToImageRequest(message) })
 		}
 	}
+	toolSystemParts = append(toolSystemParts, imageGenerationHistoryInstructions)
 	toolRegistry := chattools.NewRegistry(tools...)
 	toolSystemParts = append(toolSystemParts, currentDateTimeContext(time.Now(), registry.Config.TimeLoc))
 	if !memoryAdmin {
@@ -2141,6 +2147,9 @@ func askChatGptWithMode(message *telebot.Message, memoryAdmin bool, mutationTrac
 		if message.ReplyTo != nil && message.Chat != nil {
 			replyChain := retrieveImageReplyChain(message.Chat.ID, message)
 			userMessage = buildImageReplyPrompt(imageQuestion, replyChain, imageMemory)
+			if card := imageGenerationContextCard(sqliteDb, message.Chat.ID, message.ReplyTo); card != "" {
+				userMessage += "\n" + card
+			}
 			sourceID := message.ReplyTo.ID
 			sourceAuthor := "unknown"
 			if len(replyChain) > 0 && replyChain[len(replyChain)-1].Sender != nil {

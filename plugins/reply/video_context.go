@@ -114,7 +114,7 @@ func videoContextCard(db *sql.DB, chatID int64, message *telebot.Message) string
 }
 
 func appendVideoContext(text string, message *telebot.Message, chatID int64) string {
-	card := videoContextCard(sqliteDb, chatID, message)
+	card := combinedMediaContextCard(sqliteDb, chatID, message)
 	if card == "" {
 		return text
 	}

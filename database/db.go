@@ -10,6 +10,7 @@ import (
 
 	_ "github.com/mattn/go-sqlite3"
 
+	"github.com/focusshifter/muxgoob/internal/imagegeneration"
 	chatmemory "github.com/focusshifter/muxgoob/internal/memory"
 	"github.com/focusshifter/muxgoob/internal/videomedia"
 )
@@ -289,6 +290,9 @@ func Initialize() {
 	}
 	if err := EnsureMediaMessageIndex(DB); err != nil {
 		log.Fatal("[database] Failed to create scoped media index:", err)
+	}
+	if err := imagegeneration.EnsureSchema(DB); err != nil {
+		log.Fatal("[database] Failed to create image generation tables:", err)
 	}
 	if err := videomedia.EnsureSchema(DB); err != nil {
 		log.Fatal("[database] Failed to create video analysis tables:", err)

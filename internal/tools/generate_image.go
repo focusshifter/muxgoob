@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/focusshifter/muxgoob/internal/aiprovider"
 	"log"
 	"os"
 	"path/filepath"
@@ -16,6 +15,9 @@ import (
 	openai "github.com/sashabaranov/go-openai"
 	"github.com/tucnak/telebot"
 
+	"github.com/focusshifter/muxgoob/database"
+	"github.com/focusshifter/muxgoob/internal/aiprovider"
+	"github.com/focusshifter/muxgoob/internal/imagegeneration"
 	"github.com/focusshifter/muxgoob/internal/openaicodex"
 	"github.com/focusshifter/muxgoob/internal/openrouterimage"
 	"github.com/focusshifter/muxgoob/internal/orcarouterimage"
@@ -41,6 +43,8 @@ type GenerateImageTool struct {
 	onStart             func()
 	generationCompleted bool
 	generatedPath       string
+	sourceMessageID     int
+	generationID        int64
 }
 
 type generateImageArgs struct {
@@ -100,6 +104,13 @@ func imageModelForChat(chatID int64) string {
 	return model
 }
 
+// SetSourceMessageID binds the host request; zero represents a scheduled request.
+func (t *GenerateImageTool) SetSourceMessageID(id int) {
+	if t != nil {
+		t.sourceMessageID = id
+	}
+}
+
 func (t *GenerateImageTool) SetOnStart(fn func()) {
 	if t != nil {
 		t.onStart = fn
@@ -149,8 +160,8 @@ func (t *GenerateImageTool) Execute(ctx context.Context, args string) (string, e
 	if err := json.Unmarshal([]byte(args), &parsedArgs); err != nil {
 		return "", fmt.Errorf("invalid arguments: %w", err)
 	}
-	prompt := strings.TrimSpace(parsedArgs.Prompt)
-	if prompt == "" {
+	prompt := parsedArgs.Prompt
+	if strings.TrimSpace(prompt) == "" {
 		return "", fmt.Errorf("prompt is required")
 	}
 	provider, model, routeErr := aiprovider.Resolve(registry.GetImageAiProvider(&t.chatID), imageModelForChat(t.chatID))
@@ -200,6 +211,16 @@ func (t *GenerateImageTool) Execute(ctx context.Context, args string) (string, e
 		return "", fmt.Errorf("image generation failed: %w", err)
 	}
 	t.generationCompleted = true
+	if database.DB != nil {
+		t.generationID, err = imagegeneration.Save(ctx, database.DB, imagegeneration.Record{
+			ChatID: t.chatID, SourceMessageID: t.sourceMessageID, Prompt: request.Prompt,
+			RevisedPrompt: result.RevisedPrompt, Provider: string(provider), Model: request.Model,
+			Size: request.Size, Quality: request.Quality, OutputFormat: request.OutputFormat,
+		})
+		if err != nil {
+			log.Printf("[tools] generateImage provenance save failed chat_id=%d: %v", t.chatID, err)
+		}
+	}
 	path, err := t.writeImage(result.Image, result.Extension)
 	if err != nil {
 		return "", fmt.Errorf("image file preparation failed after successful generation (not a generator failure): %w", err)
@@ -208,11 +229,11 @@ func (t *GenerateImageTool) Execute(ctx context.Context, args string) (string, e
 	caption := truncateCaption(parsedArgs.Caption)
 	// Chat actions are best-effort; they must not prevent image delivery.
 	_ = t.notifyAction(telebot.UploadingPhoto)
-	if err := t.deliverImage(path, caption); err != nil {
+	if err := t.deliverImageContext(ctx, path, caption); err != nil {
 		return "", fmt.Errorf("%w; generation succeeded and existing generated file retained at %q. Do not regenerate solely for Telegram rejection or delivery failure", err, path)
 	}
 	t.sent = true
-	return marshalJSON(generateImageResult{Sent: true, Model: result.Model, Size: size, Quality: quality, OutputFormat: outputFormat, Path: path, RevisedPrompt: result.RevisedPrompt}), nil
+	return marshalJSON(generateImageResult{Sent: true, Model: result.Model, Size: size, Quality: quality, OutputFormat: outputFormat, Path: path}), nil
 }
 
 func (t *GenerateImageTool) WasSent() bool {

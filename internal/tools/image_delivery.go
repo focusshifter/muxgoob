@@ -1,6 +1,7 @@
 package tools
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"image"
@@ -12,18 +13,27 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tucnak/telebot"
 
+	"github.com/focusshifter/muxgoob/database"
+	"github.com/focusshifter/muxgoob/internal/imagegeneration"
 	"github.com/focusshifter/muxgoob/registry"
 )
 
 // deliverImage only retries definite photo-processing rejections. Transport errors
 // may mean Telegram accepted a message, so retrying those could create duplicates.
 func (t *GenerateImageTool) deliverImage(original, caption string) error {
+	return t.deliverImageContext(context.Background(), original, caption)
+}
+
+func (t *GenerateImageTool) deliverImageContext(ctx context.Context, original, caption string) error {
 	sender := t.send
 	if sender == nil {
-		sender = sendImageToChat
+		sender = func(chatID int64, path, caption string) error {
+			return t.sendDelivery(ctx, &telebot.Photo{File: telebot.FromDisk(path), Caption: caption}, "photo", path)
+		}
 	}
 	firstErr := sender(t.chatID, original, caption)
 	if firstErr == nil {
@@ -37,7 +47,7 @@ func (t *GenerateImageTool) deliverImage(original, caption string) error {
 	if err != nil {
 		log.Printf("[tools] generateImage clean JPEG preparation failed chat_id=%d path=%q: %v; falling back to original document", t.chatID, original, err)
 		document := &telebot.Document{File: telebot.FromDisk(original), Caption: caption}
-		if sendErr := sendGeneratedMedia(t.chatID, document, "document", original); sendErr != nil {
+		if sendErr := t.sendDelivery(ctx, document, "document", original); sendErr != nil {
 			return fmt.Errorf("image delivery failed (original document after JPEG file preparation failed: %v; original photo rejection: %v): %w", err, firstErr, sendErr)
 		}
 		return nil
@@ -51,7 +61,7 @@ func (t *GenerateImageTool) deliverImage(original, caption string) error {
 	}
 	log.Printf("[tools] generateImage clean JPEG rejected chat_id=%d path=%q: %v; falling back to original document", t.chatID, cleaned, retryErr)
 	document := &telebot.Document{File: telebot.FromDisk(original), Caption: caption}
-	if err := sendGeneratedMedia(t.chatID, document, "document", original); err != nil {
+	if err := t.sendDelivery(ctx, document, "document", original); err != nil {
 		return fmt.Errorf("image delivery failed (original document after original photo rejection: %v; clean JPEG photo rejection: %v): %w", firstErr, retryErr, err)
 	}
 	return nil
@@ -72,20 +82,52 @@ func isTelegramPhotoProcessingError(err error) bool {
 }
 
 func sendGeneratedMedia(chatID int64, media interface{}, method, path string) error {
+	_, err := sendGeneratedMediaMessage(chatID, media, method, path)
+	return err
+}
+
+// Mapping failure is not delivery failure: never fall back or resend an accepted message.
+func (t *GenerateImageTool) sendDelivery(ctx context.Context, media interface{}, method, path string) error {
+	message, err := sendGeneratedMediaMessage(t.chatID, media, method, path)
+	if err != nil {
+		return err
+	}
+	t.sent = true
+	if message == nil || message.ID <= 0 || t.generationID <= 0 || database.DB == nil {
+		log.Printf("[tools] generateImage delivered but provenance unavailable chat_id=%d generation_id=%d", t.chatID, t.generationID)
+		return nil
+	}
+	// Telegram may have completed just as the request deadline expired. Bound an
+	// independent storage-only context; this never authorizes another network send.
+	linkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	var fileID, fileUniqueID string
+	if message.Photo != nil {
+		fileID, fileUniqueID = message.Photo.FileID, message.Photo.FileUniqueID
+	} else if message.Document != nil {
+		fileID, fileUniqueID = message.Document.FileID, message.Document.FileUniqueID
+	}
+	if err := imagegeneration.Link(linkCtx, database.DB, t.generationID, t.chatID, message.ID, method, fileID, fileUniqueID); err != nil {
+		log.Printf("[tools] generateImage delivered but provenance link failed chat_id=%d message_id=%d generation_id=%d: %v", t.chatID, message.ID, t.generationID, err)
+	}
+	return nil
+}
+
+func sendGeneratedMediaMessage(chatID int64, media interface{}, method, path string) (*telebot.Message, error) {
 	if registry.Bot == nil {
-		return fmt.Errorf("bot is not initialized")
+		return nil, fmt.Errorf("bot is not initialized")
 	}
 	message, err := registry.Bot.Send(&imageRecipient{chatID: chatID}, media)
 	if err != nil {
 		log.Printf("[tools] generateImage delivery failed method=%s chat_id=%d path=%q: %v", method, chatID, path, err)
-		return err
+		return nil, err
 	}
 	if message != nil {
 		log.Printf("[tools] generateImage delivered method=%s chat_id=%d message_id=%d path=%q", method, chatID, message.ID, path)
 	} else {
 		log.Printf("[tools] generateImage delivered method=%s chat_id=%d message_id=unavailable path=%q", method, chatID, path)
 	}
-	return nil
+	return message, nil
 }
 
 // reencodeImageJPEG strips provider metadata and flattens transparency onto white.

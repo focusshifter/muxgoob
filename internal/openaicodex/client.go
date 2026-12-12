@@ -116,18 +116,19 @@ type codexTokenResponse struct {
 }
 
 type codexRequest struct {
-	Model            string   `json:"model"`
-	Instructions     string   `json:"instructions"`
-	Store            bool     `json:"store"`
-	Stream           bool     `json:"stream"`
-	Input            []any    `json:"input"`
-	Tools            []any    `json:"tools,omitempty"`
-	Include          []string `json:"include,omitempty"`
-	Temperature      *float32 `json:"temperature,omitempty"`
-	TopP             *float32 `json:"top_p,omitempty"`
-	FrequencyPenalty *float32 `json:"frequency_penalty,omitempty"`
-	PresencePenalty  *float32 `json:"presence_penalty,omitempty"`
-	MaxOutputTokens  int      `json:"max_output_tokens,omitempty"`
+	Reasoning        *codexReasoning `json:"reasoning,omitempty"`
+	Model            string          `json:"model"`
+	Instructions     string          `json:"instructions"`
+	Store            bool            `json:"store"`
+	Stream           bool            `json:"stream"`
+	Input            []any           `json:"input"`
+	Tools            []any           `json:"tools,omitempty"`
+	Include          []string        `json:"include,omitempty"`
+	Temperature      *float32        `json:"temperature,omitempty"`
+	TopP             *float32        `json:"top_p,omitempty"`
+	FrequencyPenalty *float32        `json:"frequency_penalty,omitempty"`
+	PresencePenalty  *float32        `json:"presence_penalty,omitempty"`
+	MaxOutputTokens  int             `json:"max_output_tokens,omitempty"`
 }
 
 // codexTextPart also represents image input; image bytes stay in image_url,
@@ -171,6 +172,7 @@ type codexNativeWebSearchTool struct {
 }
 
 type NormalizedConfiguredModel struct {
+	ReasoningEffort string
 	RawModel        string
 	Model           string
 	UseCodex        bool
@@ -178,7 +180,7 @@ type NormalizedConfiguredModel struct {
 	OpenRouterModel string
 }
 
-func NormalizeConfiguredModel(model string) NormalizedConfiguredModel {
+func normalizeLegacyConfiguredModel(model string) NormalizedConfiguredModel {
 	raw := strings.TrimSpace(model)
 	normalized := NormalizedConfiguredModel{
 		RawModel: raw,
@@ -279,9 +281,7 @@ func (c *Client) CreateChatCompletion(ctx context.Context, request openai.ChatCo
 	if err != nil {
 		return openai.ChatCompletionResponse{}, fmt.Errorf("marshal codex request: %w", err)
 	}
-	if sink == nil {
-		log.Printf("[openaicodex] request configured_model=%s payload_model=%s input_items=%d tools=%d fallback_enabled=%t", request.Model, payload.Model, len(payload.Input), len(payload.Tools), fallbackEnabled(ctx, c))
-	}
+	log.Printf("[openaicodex] request configured_model=%s payload_model=%s reasoning_effort=%s input_items=%d tools=%d fallback_enabled=%t", request.Model, payload.Model, effectiveReasoningEffort(payload), len(payload.Input), len(payload.Tools), fallbackEnabled(ctx, c))
 
 	url := strings.TrimRight(c.baseURL, "/") + "/responses"
 	for attempt := 1; attempt <= 2; attempt++ {
@@ -356,6 +356,9 @@ func (c *Client) CreateChatCompletion(ctx context.Context, request openai.ChatCo
 func fallbackRequest(request openai.ChatCompletionRequest) openai.ChatCompletionRequest {
 	clone := request
 	modelInfo := NormalizeConfiguredModel(request.Model)
+	if modelInfo.ReasoningEffort != "" {
+		clone.ReasoningEffort = modelInfo.ReasoningEffort
+	}
 	if strings.TrimSpace(modelInfo.OpenRouterModel) != "" {
 		clone.Model = modelInfo.OpenRouterModel
 	}
@@ -377,7 +380,25 @@ func shouldRetryEmptyStop(resp openai.ChatCompletionResponse) bool {
 }
 
 func (c *Client) buildRequest(request openai.ChatCompletionRequest) (codexRequest, error) {
-	modelInfo := NormalizeConfiguredModel(request.Model)
+	modelInfo, optionsErr := parseConfiguredModelOptions(request.Model)
+	if optionsErr != nil {
+		return codexRequest{}, optionsErr
+	}
+	if strings.TrimSpace(modelInfo.Model) == "" {
+		return codexRequest{}, fmt.Errorf("codex model is required")
+	}
+	effort := request.ReasoningEffort
+	if modelInfo.UseCodex {
+		if effort != "" && !isReasoningEffort(effort) {
+			return codexRequest{}, fmt.Errorf("unsupported codex reasoning effort %q", effort)
+		}
+		if modelInfo.ReasoningEffort != "" {
+			if effort != "" && effort != modelInfo.ReasoningEffort {
+				return codexRequest{}, fmt.Errorf("conflicting codex reasoning efforts: model suffix %q and request %q", modelInfo.ReasoningEffort, effort)
+			}
+			effort = modelInfo.ReasoningEffort
+		}
+	}
 	instructions := defaultInstructions
 	inputs := make([]any, 0, len(request.Messages))
 	systemParts := make([]string, 0, 2)
@@ -466,6 +487,9 @@ func (c *Client) buildRequest(request openai.ChatCompletionRequest) (codexReques
 		Stream:       true,
 		Input:        inputs,
 		Tools:        tools,
+	}
+	if modelInfo.UseCodex && effort != "" {
+		payload.Reasoning = &codexReasoning{Effort: effort}
 	}
 	if request.MaxCompletionTokens > 0 {
 		payload.MaxOutputTokens = request.MaxCompletionTokens

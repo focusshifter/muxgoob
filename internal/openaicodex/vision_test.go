@@ -106,7 +106,7 @@ func TestVisionFallbackPreservesImagesAndSafety(t *testing.T) {
 }
 
 func TestBuildRequestPreservesTextAndToolSemantics(t *testing.T) {
-	request := openai.ChatCompletionRequest{Messages: []openai.ChatCompletionMessage{
+	request := openai.ChatCompletionRequest{Model: "gpt-6-luna", Messages: []openai.ChatCompletionMessage{
 		{Role: "system", Content: "rules"},
 		{Role: "user", MultiContent: []openai.ChatMessagePart{{Type: openai.ChatMessagePartTypeText, Text: " before "}, {Type: openai.ChatMessagePartTypeText, Text: " after "}}},
 		{Role: "assistant", Content: "thinking", ToolCalls: []openai.ToolCall{{ID: "call1", Type: openai.ToolTypeFunction, Function: openai.FunctionCall{Name: "check", Arguments: "{}"}}}},
@@ -134,7 +134,7 @@ func TestBuildRequestRejectsInvalidImage(t *testing.T) {
 		{Type: openai.ChatMessagePartTypeImageURL, ImageURL: &openai.ChatMessageImageURL{}},
 		{Type: openai.ChatMessagePartTypeImageURL, ImageURL: &openai.ChatMessageImageURL{URL: "https://example.com/image.png", Detail: "invalid"}},
 	} {
-		_, err := NewClient().buildRequest(openai.ChatCompletionRequest{Messages: []openai.ChatCompletionMessage{{Role: "user", MultiContent: []openai.ChatMessagePart{part}}}})
+		_, err := NewClient().buildRequest(openai.ChatCompletionRequest{Model: "gpt-6-luna", Messages: []openai.ChatCompletionMessage{{Role: "user", MultiContent: []openai.ChatMessagePart{part}}}})
 		if err == nil {
 			t.Fatal("invalid image silently omitted")
 		}

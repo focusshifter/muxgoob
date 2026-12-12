@@ -108,7 +108,7 @@ func (p *AdminPlugin) handleAiCommands(message *telebot.Message) {
 	parts := strings.Split(message.Text, " ")
 
 	if len(parts) < 2 {
-		bot.Send(message.Chat, "Usage:\n!ai chat <chat_id> (effective settings plus global/chat origins)\n!ai provider [openrouter|orcarouter|allmodels|openai|openai-codex] [chat_id]\n!ai provider image [openai-codex|openrouter|orcarouter] [chat_id]\n!ai provider image-prompt [openai-codex|openrouter|orcarouter|allmodels] [chat_id]\n!ai model reply <model_name> [chat_id] (aliases: chat, main)\n!ai model image|vision|image-prompt|selfprompt|spotify <model_name> [chat_id]\n!ai model <target> global <chat_id> (or reset)\n!ai model <model_name> [chat_id] (legacy reply alias)\n!ai image size <WIDTHxHEIGHT|auto> [chat_id]\n!ai image-prompt mode [off|direct|fallback] [chat_id]\n!ai images enable|disable|status <chat_id>\n!ai get [chat_id]\nWith openai-codex: OpenAI GPT uses Codex; non-OpenAI IDs use OrcaRouter. Optional allmodels:<model> / orcarouter:<model> / openrouter:<model> overrides only that model; native orcarouter/auto remains intact. AllModels uses its own allmodels_api_key, requires ZDR upstreams, and supports text/tools/vision, not image generation.")
+		bot.Send(message.Chat, "Usage:\n!ai chat <chat_id> (effective settings plus global/chat origins)\n!ai provider [openrouter|orcarouter|allmodels|openai|openai-codex] [chat_id]\n!ai provider image [openai-codex|openrouter|orcarouter] [chat_id]\n!ai provider image-prompt [openai-codex|openrouter|orcarouter|allmodels] [chat_id]\n!ai model reply <model_name> [chat_id] (aliases: chat, main)\n!ai model image|vision|image-prompt|selfprompt|spotify <model_name> [chat_id]\n!ai model <target> global <chat_id> (or reset)\n!ai model <model_name> [chat_id] (legacy reply alias)\n!ai image size <WIDTHxHEIGHT|auto> [chat_id]\n!ai image-prompt mode [off|direct|fallback] [chat_id]\n!ai images enable|disable|status <chat_id>\n!ai get [chat_id]\nCodex reasoning: append :none|:minimal|:low|:medium|:high|:xhigh|:max to a GPT model, optionally with :online, e.g. !ai model openai/gpt-6.3-astra:medium:online. Without an effort suffix the provider default applies; supported efforts depend on the model.\nWith openai-codex: OpenAI GPT uses Codex; non-OpenAI IDs use OrcaRouter. Optional allmodels:<model> / orcarouter:<model> / openrouter:<model> overrides only that model; native orcarouter/auto remains intact. AllModels uses its own allmodels_api_key, requires ZDR upstreams, and supports text/tools/vision, not image generation.")
 		return
 	}
 
@@ -586,6 +586,12 @@ func (p *AdminPlugin) handleNamedModelCommand(message *telebot.Message, parts []
 			return true
 		}
 		chatID = &parsedID
+	}
+	if target != "image" {
+		if err := openaicodex.ValidateConfiguredModelOptions(parts[3]); err != nil {
+			bot.Send(message.Chat, fmt.Sprintf("Invalid model options: %v", err))
+			return true
+		}
 	}
 	if err := spec.set(chatID, parts[3]); err != nil {
 		bot.Send(message.Chat, fmt.Sprintf("Error setting %s model: %v", strings.ToLower(spec.label), err))

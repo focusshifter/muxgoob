@@ -2,6 +2,18 @@
 
 A telegram bot made with [Telebot](https://github.com/tucnak/telebot), heavily inspired by [Yatzie](https://github.com/go-telegram-bot/yatzie).
 
+## Inline Codex reasoning settings
+
+The owner can select reasoning effort in the model token itself, without a separate setting:
+
+```text
+!ai model openai/gpt-6.3-astra:medium:online
+!ai model reply openai/gpt-6.3-astra:low:online <chat_id>
+!ai model reply global <chat_id>
+```
+
+For GPT models on the `openai-codex` route, `:none`, `:minimal`, `:low`, `:medium`, `:high`, `:xhigh`, and `:max` become the request's `reasoning.effort`; `:online` independently enables native search. The two modifiers can appear in either order. The complete configured token is preserved in SQLite, command acknowledgements and `!ai get`; the provider receives the base model ID, not the effort suffix. Conflicting/duplicate modifiers are rejected. Accepted effort levels are model-dependent; an unsupported level is a provider error, never a silent downgrade. Omit the effort suffix to restore the provider default. This does not expose internal reasoning text or change timeouts, retries, image-generator quality or unrelated workloads. Foreign provider tags such as `:free` and `:thinking` remain opaque and are not reinterpreted as Codex options.
+
 ## Owner cron commands
 
 Only the pinned numeric bot owner may manage jobs, from the owner's private chat. Cron expressions use the global IANA `time_zone` in `config.yml` (for example `Europe/Moscow`), rather than the server's timezone. A scheduled command is dispatched to the target chat as if it were sent by the configured owner.

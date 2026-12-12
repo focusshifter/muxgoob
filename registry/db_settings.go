@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/focusshifter/muxgoob/database"
+	"github.com/focusshifter/muxgoob/internal/openaicodex"
 )
 
 const (
@@ -277,6 +278,9 @@ func SetAiProvider(chatID *int64, provider string) error {
 
 // SetAiModel sets the AI model in the database
 func SetAiModel(chatID *int64, model string) error {
+	if err := openaicodex.ValidateConfiguredModelOptions(model); err != nil {
+		return err
+	}
 	return SetPluginSetting(chatID, ConfigPluginName, AiModelKey, model)
 }
 
@@ -292,6 +296,9 @@ func SetImageAiModel(chatID *int64, model string) error {
 
 // SetImageVisionModel sets the vision-capable chat-completions model for image inspection.
 func SetImageVisionModel(chatID *int64, model string) error {
+	if err := openaicodex.ValidateConfiguredModelOptions(model); err != nil {
+		return err
+	}
 	return SetPluginSetting(chatID, ConfigPluginName, ImageVisionModelKey, model)
 }
 
@@ -312,6 +319,9 @@ func SetImagePromptProvider(chatID *int64, provider string) error {
 
 // SetImagePromptModel sets the text model that composes direct image prompts.
 func SetImagePromptModel(chatID *int64, model string) error {
+	if err := openaicodex.ValidateConfiguredModelOptions(model); err != nil {
+		return err
+	}
 	return SetPluginSetting(chatID, ConfigPluginName, ImagePromptModelKey, model)
 }
 

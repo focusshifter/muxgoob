@@ -2,14 +2,12 @@ package openaicodex
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -265,68 +263,23 @@ func (c *Client) CreateChatCompletion(ctx context.Context, request openai.ChatCo
 	if sink != nil {
 		payload.Include = []string{"web_search_call.action.sources"}
 	}
-	authPath, accessToken, err := c.loadAuthFile()
-	if err != nil {
-		if fallbackEnabled(ctx, c) {
-			fallback := fallbackRequest(request)
-			log.Printf("[openaicodex] auth unavailable, falling back to openrouter model=%s", fallback.Model)
-			resp, fallbackErr := c.fallbackClient.CreateChatCompletion(ctx, fallback)
-			log.Printf("[openaicodex] fallback completed model=%s choices=%d err=%v", fallback.Model, len(resp.Choices), fallbackErr)
-			return resp, fallbackErr
-		}
-		return openai.ChatCompletionResponse{}, err
-	}
-
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return openai.ChatCompletionResponse{}, fmt.Errorf("marshal codex request: %w", err)
 	}
 	log.Printf("[openaicodex] request configured_model=%s payload_model=%s reasoning_effort=%s input_items=%d tools=%d fallback_enabled=%t", request.Model, payload.Model, effectiveReasoningEffort(payload), len(payload.Input), len(payload.Tools), fallbackEnabled(ctx, c))
 
-	url := strings.TrimRight(c.baseURL, "/") + "/responses"
+	state := &responsesAuthState{}
 	for attempt := 1; attempt <= 2; attempt++ {
-		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+		httpResp, err := c.doAuthenticatedResponses(ctx, c.httpClient, body, state)
 		if err != nil {
-			return openai.ChatCompletionResponse{}, fmt.Errorf("build codex request: %w", err)
-		}
-		httpReq.Header.Set("Authorization", "Bearer "+accessToken)
-		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Accept", "text/event-stream")
-
-		httpResp, err := c.httpClient.Do(httpReq)
-		if err != nil {
-			if fallbackEnabled(ctx, c) {
+			_, buildFailed := err.(*responsesRequestBuildError)
+			if fallbackEnabled(ctx, c) && !buildFailed && ctx.Err() == nil {
 				fallback := fallbackRequest(request)
-				log.Printf("[openaicodex] transport error, falling back to openrouter model=%s err=%v", fallback.Model, err)
-				resp, fallbackErr := c.fallbackClient.CreateChatCompletion(ctx, fallback)
-				log.Printf("[openaicodex] fallback completed model=%s choices=%d err=%v", fallback.Model, len(resp.Choices), fallbackErr)
-				return resp, fallbackErr
+				log.Printf("[openaicodex] request failed, falling back to openrouter model=%s err=%v", fallback.Model, err)
+				return c.fallbackClient.CreateChatCompletion(ctx, fallback)
 			}
-			return openai.ChatCompletionResponse{}, fmt.Errorf("send codex request: %w", err)
-		}
-
-		if httpResp.StatusCode >= 400 {
-			respBody, _ := io.ReadAll(httpResp.Body)
-			httpResp.Body.Close()
-			if httpResp.StatusCode == http.StatusUnauthorized && attempt == 1 {
-				refreshedToken, refreshErr := c.refreshAccessToken(ctx, authPath)
-				if refreshErr == nil {
-					log.Printf("[openaicodex] refreshed expired codex token")
-					accessToken = refreshedToken
-					continue
-				}
-				if sink == nil {
-					log.Printf("[openaicodex] token refresh failed: %v", refreshErr)
-				}
-			}
-			if fallbackEnabled(ctx, c) {
-				fallback := fallbackRequest(request)
-				log.Printf("[openaicodex] backend error status=%d, falling back to openrouter model=%s body=%s", httpResp.StatusCode, fallback.Model, strings.TrimSpace(string(respBody)))
-				resp, fallbackErr := c.fallbackClient.CreateChatCompletion(ctx, fallback)
-				log.Printf("[openaicodex] fallback completed model=%s choices=%d err=%v", fallback.Model, len(resp.Choices), fallbackErr)
-				return resp, fallbackErr
-			}
-			return openai.ChatCompletionResponse{}, fmt.Errorf("codex responses error: status=%d body=%s", httpResp.StatusCode, strings.TrimSpace(string(respBody)))
+			return openai.ChatCompletionResponse{}, err
 		}
 
 		resp, parseErr := parseSSEWithCitationSink(httpResp.Body, sink)
@@ -335,7 +288,7 @@ func (c *Client) CreateChatCompletion(ctx context.Context, request openai.ChatCo
 			return openai.ChatCompletionResponse{}, parseErr
 		}
 		if sink == nil && shouldRetryEmptyStop(resp) {
-			if attempt < 2 {
+			if state.requests < 2 {
 				log.Printf("[openaicodex] empty stop response on attempt=%d, retrying once", attempt)
 				continue
 			}
@@ -672,7 +625,14 @@ func (c *Client) loadAuthFile() (string, string, error) {
 		}
 		codexHome = filepath.Join(home, ".codex")
 	}
-	authPath := filepath.Join(codexHome, "auth.json")
+	authPath, err := filepath.Abs(filepath.Join(codexHome, "auth.json"))
+	if err != nil {
+		return "", "", fmt.Errorf("resolve codex auth path: %w", err)
+	}
+	authPath, err = filepath.EvalSymlinks(authPath)
+	if err != nil {
+		return "", "", fmt.Errorf("resolve codex auth file: %w", err)
+	}
 	raw, err := os.ReadFile(authPath)
 	if err != nil {
 		return authPath, "", fmt.Errorf("read codex auth file %s: %w", authPath, err)
@@ -689,94 +649,6 @@ func (c *Client) loadAuthFile() (string, string, error) {
 		return authPath, "", fmt.Errorf("codex auth file %s does not contain an access token", authPath)
 	}
 	return authPath, accessToken, nil
-}
-
-func (c *Client) refreshAccessToken(ctx context.Context, authPath string) (string, error) {
-	raw, err := os.ReadFile(authPath)
-	if err != nil {
-		return "", fmt.Errorf("read codex auth file %s: %w", authPath, err)
-	}
-	var auth codexAuthFile
-	if err := json.Unmarshal(raw, &auth); err != nil {
-		return "", fmt.Errorf("parse codex auth file %s: %w", authPath, err)
-	}
-	refreshToken := strings.TrimSpace(auth.Tokens.RefreshToken)
-	if refreshToken == "" {
-		return "", fmt.Errorf("codex auth file %s does not contain a refresh token", authPath)
-	}
-
-	form := url.Values{}
-	form.Set("grant_type", "refresh_token")
-	form.Set("refresh_token", refreshToken)
-	form.Set("client_id", codexClientID)
-
-	refreshURL := strings.TrimRight(c.authBaseURL, "/") + "/oauth/token"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, refreshURL, strings.NewReader(form.Encode()))
-	if err != nil {
-		return "", fmt.Errorf("build codex token refresh request: %w", err)
-	}
-	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.Header.Set("Accept", "application/json")
-
-	resp, err := c.httpClient.Do(req)
-	if err != nil {
-		return "", fmt.Errorf("send codex token refresh request: %w", err)
-	}
-	defer resp.Body.Close()
-	respBody, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return "", fmt.Errorf("read codex token refresh response: %w", err)
-	}
-	if resp.StatusCode >= 400 {
-		return "", fmt.Errorf("codex token refresh error: status=%d body=%s", resp.StatusCode, strings.TrimSpace(string(respBody)))
-	}
-
-	var tokenResponse codexTokenResponse
-	if err := json.Unmarshal(respBody, &tokenResponse); err != nil {
-		return "", fmt.Errorf("parse codex token refresh response: %w", err)
-	}
-	accessToken := strings.TrimSpace(tokenResponse.AccessToken)
-	if accessToken == "" {
-		return "", fmt.Errorf("codex token refresh response did not contain an access token")
-	}
-	newRefreshToken := strings.TrimSpace(tokenResponse.RefreshToken)
-	if newRefreshToken == "" {
-		newRefreshToken = refreshToken
-	}
-	if err := persistRefreshedAuthFile(authPath, raw, accessToken, newRefreshToken); err != nil {
-		return "", err
-	}
-	return accessToken, nil
-}
-
-func persistRefreshedAuthFile(authPath string, raw []byte, accessToken string, refreshToken string) error {
-	var payload map[string]any
-	if err := json.Unmarshal(raw, &payload); err != nil {
-		return fmt.Errorf("parse codex auth file %s: %w", authPath, err)
-	}
-	tokens, _ := payload["tokens"].(map[string]any)
-	if tokens == nil {
-		tokens = map[string]any{}
-		payload["tokens"] = tokens
-	}
-	tokens["access_token"] = accessToken
-	tokens["refresh_token"] = refreshToken
-	payload["last_refresh"] = time.Now().UTC().Format(time.RFC3339Nano)
-
-	updated, err := json.MarshalIndent(payload, "", "  ")
-	if err != nil {
-		return fmt.Errorf("marshal codex auth file %s: %w", authPath, err)
-	}
-	updated = append(updated, '\n')
-	info, err := os.Stat(authPath)
-	mode := os.FileMode(0o600)
-	if err == nil {
-		mode = info.Mode().Perm()
-	}
-	if err := os.WriteFile(authPath, updated, mode); err != nil {
-		return fmt.Errorf("write codex auth file %s: %w", authPath, err)
-	}
-	return nil
 }
 
 func parseSSE(body io.Reader) (openai.ChatCompletionResponse, error) {

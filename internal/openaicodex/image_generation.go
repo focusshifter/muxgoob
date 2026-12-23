@@ -2,7 +2,6 @@ package openaicodex
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -101,11 +100,6 @@ func (c *Client) GenerateImage(ctx context.Context, request ImageGenerationReque
 		outputFormat = "png"
 	}
 
-	accessToken, err := c.loadAccessToken()
-	if err != nil {
-		return ImageGenerationResponse{}, err
-	}
-
 	payload := codexImageRequest{
 		Model:        defaultImageResponsesModel,
 		Instructions: defaultImageInstructions,
@@ -132,27 +126,12 @@ func (c *Client) GenerateImage(ctx context.Context, request ImageGenerationReque
 	if err != nil {
 		return ImageGenerationResponse{}, fmt.Errorf("marshal codex image request: %w", err)
 	}
-	url := strings.TrimRight(c.baseURL, "/") + "/responses"
 	log.Printf("[openaicodex] image request responses_model=%s image_model=%s size=%s quality=%s output_format=%s prompt_len=%d", payload.Model, model, size, request.Quality, outputFormat, len(prompt))
-
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	httpResp, err := c.doAuthenticatedResponses(ctx, imageHTTPClient(c.httpClient), body, &responsesAuthState{})
 	if err != nil {
-		return ImageGenerationResponse{}, fmt.Errorf("build codex image request: %w", err)
-	}
-	httpReq.Header.Set("Authorization", "Bearer "+accessToken)
-	httpReq.Header.Set("Content-Type", "application/json")
-	httpReq.Header.Set("Accept", "text/event-stream")
-
-	httpClient := imageHTTPClient(c.httpClient)
-	httpResp, err := httpClient.Do(httpReq)
-	if err != nil {
-		return ImageGenerationResponse{}, fmt.Errorf("send codex image request: %w", err)
+		return ImageGenerationResponse{}, err
 	}
 	defer httpResp.Body.Close()
-	if httpResp.StatusCode >= 400 {
-		respBody, _ := io.ReadAll(httpResp.Body)
-		return ImageGenerationResponse{}, fmt.Errorf("codex image responses error: status=%d body=%s", httpResp.StatusCode, strings.TrimSpace(string(respBody)))
-	}
 	result, err := parseImageSSE(httpResp.Body, outputFormat)
 	if err != nil {
 		return ImageGenerationResponse{}, err

@@ -42,6 +42,7 @@ type GenerateImageTool struct {
 	outputDir           string
 	onStart             func()
 	generationCompleted bool
+	generationAttempted bool
 	generatedPath       string
 	sourceMessageID     int
 	generationID        int64
@@ -156,6 +157,9 @@ func (t *GenerateImageTool) Execute(ctx context.Context, args string) (string, e
 	if t.generationCompleted {
 		return "", fmt.Errorf("image was already generated for this request (retained path: %q); do not regenerate after a delivery or file preparation failure", t.generatedPath)
 	}
+	if t.generationAttempted {
+		return "", fmt.Errorf("image generation was already attempted for this request; its outcome may be uncertain, do not automatically regenerate")
+	}
 	parsedArgs := generateImageArgs{}
 	if err := json.Unmarshal([]byte(args), &parsedArgs); err != nil {
 		return "", fmt.Errorf("invalid arguments: %w", err)
@@ -201,7 +205,12 @@ func (t *GenerateImageTool) Execute(ctx context.Context, args string) (string, e
 		Quality:      quality,
 		OutputFormat: outputFormat,
 	}
-	result, err := generateImageWithRetry(ctx, generator, request)
+	if err := ctx.Err(); err != nil {
+		stopUploading()
+		return "", err
+	}
+	t.generationAttempted = true
+	result, err := generator.GenerateImage(ctx, request)
 	stopUploading()
 	if err != nil {
 		if imageGenerationCompleted(err) {
@@ -238,28 +247,6 @@ func (t *GenerateImageTool) Execute(ctx context.Context, args string) (string, e
 
 func (t *GenerateImageTool) WasSent() bool {
 	return t != nil && t.sent
-}
-
-func generateImageWithRetry(ctx context.Context, generator ImageGenerator, request openaicodex.ImageGenerationRequest) (openaicodex.ImageGenerationResponse, error) {
-	result, err := generator.GenerateImage(ctx, request)
-	if err == nil || imageGenerationCompleted(err) || !isTransientImageGenerationError(err) || ctx.Err() != nil {
-		return result, err
-	}
-
-	log.Printf("[tools] generateImage transient failure, retrying once: %v", err)
-	return generator.GenerateImage(ctx, request)
-}
-
-func isTransientImageGenerationError(err error) bool {
-	if err == nil {
-		return false
-	}
-	message := strings.ToLower(err.Error())
-	return strings.Contains(message, "internal_error") ||
-		strings.Contains(message, "stream error") ||
-		strings.Contains(message, "unexpected eof") ||
-		strings.Contains(message, "connection reset") ||
-		strings.Contains(message, "timeout")
 }
 
 func (t *GenerateImageTool) startActionKeepalive(ctx context.Context, action telebot.ChatAction, interval time.Duration) func() {

@@ -75,9 +75,12 @@ func (c *Client) doAuthenticatedResponses(ctx context.Context, client *http.Clie
 			state.retried = true
 			return resp, nil
 		}
-		// Do not echo upstream bodies: auth errors can contain credentials.
+		if resp.StatusCode != http.StatusUnauthorized {
+			return nil, responsesHTTPError(resp, path, token)
+		}
+		// Authentication bodies are never exposed, including exhausted retries.
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized || state.retried {
+		if state.retried {
 			return nil, fmt.Errorf("codex responses error: status=%d", resp.StatusCode)
 		}
 		state.retried = true
@@ -86,6 +89,44 @@ func (c *Client) doAuthenticatedResponses(ctx context.Context, client *http.Clie
 			return nil, fmt.Errorf("codex authentication failed after status=401: %w", err)
 		}
 	}
+}
+
+// Keep useful non-auth validation diagnostics, not arbitrary upstream bodies.
+func responsesHTTPError(resp *http.Response, path, usedToken string) error {
+	defer resp.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 64*1024+1))
+	if err != nil || len(raw) > 64*1024 {
+		return fmt.Errorf("codex responses error: status=%d", resp.StatusCode)
+	}
+	var wire struct {
+		Error struct {
+			Message string `json:"message"`
+			Code    string `json:"code"`
+			Type    string `json:"type"`
+		} `json:"error"`
+	}
+	if json.Unmarshal(raw, &wire) != nil {
+		return fmt.Errorf("codex responses error: status=%d", resp.StatusCode)
+	}
+	secrets := []string{usedToken}
+	if b, e := os.ReadFile(path); e == nil {
+		var a codexAuthFile
+		if json.Unmarshal(b, &a) == nil {
+			secrets = append(secrets, a.Tokens.AccessToken, a.Tokens.RefreshToken)
+		}
+	}
+	clean := func(s string) string {
+		for _, secret := range secrets {
+			if secret != "" {
+				s = strings.ReplaceAll(s, secret, "[redacted]")
+			}
+		}
+		if len(s) > 4096 {
+			s = s[:4096] + "…"
+		}
+		return s
+	}
+	return fmt.Errorf("codex responses error: status=%d code=%q type=%q message=%q", resp.StatusCode, clean(wire.Error.Code), clean(wire.Error.Type), clean(wire.Error.Message))
 }
 
 func (c *Client) refreshAccessToken(ctx context.Context, authPath string, rejectedToken string) (string, error) {
@@ -163,9 +204,9 @@ func (c *Client) refreshAccessToken(ctx context.Context, authPath string, reject
 	if newRefreshToken == "" {
 		newRefreshToken = refreshToken
 	}
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
+	// A successful refresh may rotate the one-use refresh token. Persist that
+	// known result even if the caller was cancelled after receiving it; the
+	// Responses retry still checks cancellation before any network work.
 	// Re-read before committing. An external login/refresh wins, including
 	// unknown fields; never overwrite credentials observed to have changed.
 	latest, err := os.ReadFile(authPath)

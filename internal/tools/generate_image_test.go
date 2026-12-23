@@ -215,7 +215,7 @@ func TestGenerateImageToolDoesNotUseRevisedPromptAsCaption(t *testing.T) {
 	}
 }
 
-func TestGenerateImageToolRetriesTransientGenerationError(t *testing.T) {
+func TestGenerateImageToolDoesNotRetryAmbiguousGenerationError(t *testing.T) {
 	stub := &imageGeneratorStub{
 		resp: openaicodex.ImageGenerationResponse{
 			Model:     "gpt-image-2",
@@ -236,13 +236,16 @@ func TestGenerateImageToolRetriesTransientGenerationError(t *testing.T) {
 		send:      func(int64, string, string) error { return nil },
 	}
 
-	if _, err := tool.Execute(context.Background(), `{"prompt":"нарисуй кота"}`); err != nil {
-		t.Fatalf("Execute returned error: %v", err)
+	if _, err := tool.Execute(context.Background(), `{"prompt":"нарисуй кота"}`); err == nil {
+		t.Fatal("ambiguous stream failure unexpectedly succeeded")
 	}
-	if len(stub.requests) != 2 {
-		t.Fatalf("expected retry after transient error, got %d requests", len(stub.requests))
+	if _, err := tool.Execute(context.Background(), `{"prompt":"нарисуй кота"}`); err == nil {
+		t.Fatal("repeated tool call allowed a new generation")
 	}
-	if !tool.WasSent() {
-		t.Fatal("expected image to be sent after retry")
+	if len(stub.requests) != 1 {
+		t.Fatalf("ambiguous failure regenerated: %d", len(stub.requests))
+	}
+	if tool.WasSent() {
+		t.Fatal("failure advertised delivered image")
 	}
 }
